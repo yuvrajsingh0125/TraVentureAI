@@ -1,5 +1,6 @@
 from config import MONGODB_URI
 from pymongo import MongoClient
+import json
 
 
 class DBHelper:
@@ -52,6 +53,18 @@ class DBHelper:
         else:
             return False
         
+
+def save_contacts():
+    file = open('contacts.json',"r")
+    contacts = file.read()
+    contacts_dictionary = json.loads(contacts)
+    print(contacts_dictionary,type(contacts_dictionary))
+    #capture list of contacts from JSON
+    contacts_to_save = contacts_dictionary['contacts']
+
+    db = DBHelper()
+    db.select_collection('Contacts')
+    db.save_many(contacts_to_save)
 # db_helper = DBHelper('streamlit-agent')
 # db_helper.select_collection('tasks')
 
