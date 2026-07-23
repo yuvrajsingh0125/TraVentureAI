@@ -23,6 +23,40 @@ def save_task(task):
 
     return result
 
+#list tasks function
+def list_tasks(arguments):
+    # print(f"This is the arguments : {arguments}\n")
+    # print(json.dumps(llm_output['output'][1]['arguments'], indent=2))
+    # arguments = json.loads(llm_output['output'][1]['arguments'])
+    # print(f"[LOG]This is the arguments : {arguments}\n")
+                    
+    query = {}
+    for key, value in arguments.items():
+        # print("[LOG]",key,value)
+        # Make string searches case-insensitive (e.g., matching 'roman' with 'Roman')
+        if isinstance(value, str):
+            query[key] = {"$regex": f"^{value}$", "$options": "i"}
+        else:
+            query[key] = value
+
+    print(f"[LOG]This is the query : {query}\n")
+
+    document = db_helper.retrieve(query)
+    
+    if not document:
+        return "No task matched your request."
+    else:
+        response = ""
+        
+        for task in document:
+            response+=(
+                f"📌 Title: {task.get('title', 'No Title')},\n\n"
+                f"📝 Description: {task.get('description', 'No Description')}\n\n"
+                f"===================================================================\n\n"
+            )
+
+    return response
+
 
 # 2. Define a list of callable tools for the model
 tools= [
@@ -168,13 +202,15 @@ def agentic_task(input_list):
     llm_output = json.loads(llm_output)
     
     # these are all LOGS which were for debugging 
-    # [LOG]print(llm_output)
-    # [LOG]print("\n\n\n\n\n\n\n\n")
-    # [LOG]print(llm_output['output'][1])
-    # [LOG]print("lenght of the output",len(llm_output['output']))
-    # [LOG]print(f"this is the llm_output['output]:{llm_output['output']}\n\n")
+    # print("\n\n")
+    # print("[LOG]llm_output",llm_output)
+    # print("\n\n\n\n\n\n\n\n")
+    # print("[LOG]llm_output",llm_output['output'][1])
+    # print("[LOG]llm_output","lenght of the output",len(llm_output['output']))
+    # print("[LOG]llm_output",f"this is the llm_output['output]:{llm_output['output']}\n\n")
 
     # print(json.dumps(llm_output, indent=2))
+    # print('[LOG]',llm_output['output'][1]['arguments'])
     
     # function calling
     function_calls=[]
@@ -187,7 +223,6 @@ def agentic_task(input_list):
             elif item['type']=='message':
                 llm_messages.append(item)
             
-        
         # the choice starts here what user will get in response
         response_messages= []
         if function_calls : #this is how we write in python rather than cheking the len
@@ -204,44 +239,12 @@ def agentic_task(input_list):
                     response_messages.append(message['text'])
                 
                 if function_name == 'list_tasks':
-                    # print(f"This is the arguments : {arguments}\n")
-                    # print(json.dumps(llm_output['output'][1]['arguments'], indent=2))
-                    # arguments = json.loads(llm_output['output'][1]['arguments'])
-                    print(f"This is the arguments : {arguments}\n")
-                    
-                    query = {}
-                    for key, value in arguments.items():
-                        print(key,value)
-                        # Make string searches case-insensitive (e.g., matching 'roman' with 'Roman')
-                        if isinstance(value, str):
-                            query[key] = {"$regex": f"^{value}$", "$options": "i"}
-                        else:
-                            query[key] = value
-
-                    print(f"This is the query : {query}\n")
-
-                    document = db_helper.retrieve(query)
-                    
-                    if not document:
-                        message = {
-                            "role": "assistant",
-                            "text": "No task matched your request."
-                        }
-                        response_messages.append(message['text'])
-                    else:
-                        response = ""
-                        
-                        for task in document:
-                            response+=(
-                                f"📌 Title: {task.get('title', 'No Title')},\n"
-                                f"📝 Description: {task.get('description', 'No Description')}\n"
-                                f"----------------------------------\n"
-                            )
-                        message = {
-                            "role": "assistant",
-                            "text": response
-                        }
-                        response_messages.append(message['text'])
+                    response = list_tasks(arguments)
+                    message = {
+                        "role": "assistant",
+                        "text": response
+                    }
+                    response_messages.append(message['text'])
                 
                 
                 if function_name == 'update_task':
