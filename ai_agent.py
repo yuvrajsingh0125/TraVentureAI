@@ -58,7 +58,7 @@ def list_tasks(arguments):
     return response
 
 def update_task(arguments):
-    print(f"[LOG]This is the arguments : {arguments}\n")
+    print(f"[LOG-update]This is the arguments : {arguments}\n")
     query = {}
     for key, value in arguments.items():
         # print("[LOG]",key,value)
@@ -86,7 +86,28 @@ def update_task(arguments):
 
 
 def delete_task(arguments):
-    pass
+    print(f"[LOG-delete]This is the arguments : {arguments}\n")
+    query = {}
+    for key, value in arguments.items():
+        # print("[LOG]",key,value)
+        # Make string searches case-insensitive (e.g., matching 'roman' with 'Roman')
+        if isinstance(value, str):
+            query[key] = {"$regex": f"^{value}$", "$options": "i"}
+        else:
+            query[key] = value
+        
+    result = db_helper.delete({'title':query['title']})
+
+    if not result:
+        return "No task matched your request."
+    else:
+        pass
+    response = "✅ Task deleted successfully!\n\n"
+    response += "Deleted task:\n\n"
+    response += f"📌 **Title**: {arguments.get('title', 'No Title')}\n\n"
+    response += f"📝 **Description**: {arguments.get('description', 'No Description')}\n\n"
+
+    return response
 
 # 2. Define a list of callable tools for the model
 tools= [
@@ -294,8 +315,7 @@ def agentic_task(input_list):
                     }
                     response_messages.append(message['text'])
                 
-                
-                 
+                                 
             final_message = "\n".join(response_messages) 
             message = {
                 'role':'assistant',
