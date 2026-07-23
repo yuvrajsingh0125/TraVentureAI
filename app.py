@@ -1,20 +1,21 @@
 import json
 from databases import DBHelper
-
-def save_contacts():
-    file = open('contacts.json',"r")
-    contacts = file.read()
-    contacts_dictionary = json.loads(contacts)
-    print(contacts_dictionary,type(contacts_dictionary))
-    #capture list of contacts from JSON
-    contacts_to_save = contacts_dictionary['contacts']
-
-    db = DBHelper()
-    db.select_collection('Contacts')
-    db.save_many(contacts_to_save)
+from pages.save_tasks import page_tasks
+from pages.dashboard import page_dashboard
+from pages.execute_calls import page_calls
+import streamlit as st
 
 def main():
-    save_contacts()
+    # page_tasks()
+    # page_calls()
+    
+    pg = st.navigation(
+        [st.Page(page_tasks, title='Save Tasks', icon='💾'),
+         st.Page(page_dashboard, title='Dashboard', icon='📊'),
+         st.Page(page_calls, title='Execute Calls', icon='📞')
+        ]
+    )
+    pg.run()
 
 if __name__ == '__main__':
     main()
