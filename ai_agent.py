@@ -39,7 +39,7 @@ def list_tasks(arguments):
         else:
             query[key] = value
 
-    print(f"[LOG]This is the query : {query}\n")
+    print(f"[LOG-list]This is the query : {query}\n")
 
     document = db_helper.retrieve(query)
     
@@ -50,13 +50,43 @@ def list_tasks(arguments):
         
         for task in document:
             response+=(
-                f"📌 Title: {task.get('title', 'No Title')},\n\n"
-                f"📝 Description: {task.get('description', 'No Description')}\n\n"
+                f"📌 **Title**: {task.get('title', 'No Title')},\n\n"
+                f"📝 **Description**: {task.get('description', 'No Description')}\n\n"
                 f"===================================================================\n\n"
             )
 
     return response
 
+def update_task(arguments):
+    print(f"[LOG]This is the arguments : {arguments}\n")
+    query = {}
+    for key, value in arguments.items():
+        # print("[LOG]",key,value)
+        # Make string searches case-insensitive (e.g., matching 'roman' with 'Roman')
+        if isinstance(value, str):
+            query[key] = {"$regex": f"^{value}$", "$options": "i"}
+        else:
+            query[key] = value
+
+    print(f"[LOG-update]This is the query : {query}\n")
+
+    document = db_helper.update({'title':query['title']},arguments)
+    
+    if not document:
+        return "No task matched your request."
+    else:
+        pass
+    response = "✅ Task updated successfully!\n\n"
+    response += "Updated fields:\n\n"
+
+    for key, value in arguments.items():
+        response += f"• **{key}** : {value}\n\n"
+
+    return response
+
+
+def delete_task(arguments):
+    pass
 
 # 2. Define a list of callable tools for the model
 tools= [
@@ -248,11 +278,21 @@ def agentic_task(input_list):
                 
                 
                 if function_name == 'update_task':
-                    pass
+                    response =update_task(arguments)
+                    message = {
+                        "role": "assistant",
+                        "text": response
+                    }
+                    response_messages.append(message['text'])
                 
                 
                 if function_name == 'delete_task':
-                    pass
+                    delete_task(arguments)
+                    message = {
+                        "role": "assistant",
+                        "text": f"task : {arguments['title']} deleted successufully"
+                    }
+                    response_messages.append(message['text'])
                 
                 
                  
