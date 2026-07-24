@@ -43,3 +43,39 @@ def execute_pending_calls():
     
     return result if result else ['No Pending Calls']
             
+
+
+def fetch_conversation_status():
+    result = []
+    for task in tasks_collection.find(
+        {'status':'calling','action':'call'}):
+        print(f"This is task : {task}")
+
+        conversation = elevenlabs_client.conversational_ai.conversations.get(task['conversation_id'])
+        print(f"This is response : {conversation}")
+        result.append(conversation.status)
+
+        if conversation.status == 'done':
+            tasks_collection.update_one(
+                {'_id':task['_id']},
+                {
+                    '$set':{
+                        'status':'completed',
+                        # 'transcript':conversation.transcript
+                    }
+                }
+            )
+        else:
+            tasks_collection.update_one(
+                {'_id':task['_id']},
+                {
+                    '$set':{
+                        'status':'pending'
+                    }
+                }
+            )
+
+    for task in tasks_collection.find(
+        {'status':'completed','action':'call'}):
+        result.append(f"Task completed: {task['title']} -- {task['description']}")
+    return result
