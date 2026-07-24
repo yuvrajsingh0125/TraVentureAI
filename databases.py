@@ -3,6 +3,13 @@ from pymongo import MongoClient
 import json
 
 
+# Database References to perfrom direct CRUD operation
+mongo_client = MongoClient(MONGODB_URI)
+db = mongo_client['DelegateAI']
+tasks_collection = db['tasks']
+contact_collection = db['contacts']
+
+
 class DBHelper:
 
     def __init__(self, db_name='DelegateAI'):
