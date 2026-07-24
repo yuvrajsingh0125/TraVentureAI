@@ -33,8 +33,4 @@ MONGODB_URI = f'mongodb+srv://{MONGODB_USERNAME}:{MONGODB_PASSWORD}@{MONGODB_CLU
 openai_client = OpenAI(api_key=OPENROUTER_API_KEY, base_url="https://openrouter.ai/api/v1") if OPENROUTER_API_KEY else None
 
 #initialize elevenlabs client
-# elevenlabs_client = (
-#     ElevenLabs(api_key=ELEVENLABS_API_KEY)
-#     if ElevenLabs is not None and ELEVENLABS_API_KEY
-#     else None
-# )
+elevenlabs_client = ElevenLabs(api_key=ELEVENLABS_API_KEY)
