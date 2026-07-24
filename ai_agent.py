@@ -18,6 +18,8 @@ def save_task(task):
         f"Task saved successfully as **pending** \n\n",
         f"**Action** {task['action']} \n\n",
         f"**Title** {task['title']} \n\n",
+        f"**Contact person name** {task['asignee_name']} \n\n",
+        # f"**asignee contact** {task['asignee_contact']} \n\n",
         f"**Description** {task['description']} \n\n"
     )
 
