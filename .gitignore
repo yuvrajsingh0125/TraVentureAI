@@ -1,3 +1,6 @@
 .delegateai/
 .env
 .linuxenv/
+
+__pycache__/*
+pages/__pycache__/*
