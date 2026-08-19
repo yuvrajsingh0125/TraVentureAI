@@ -262,7 +262,7 @@ def agentic_task(input_list):
     # print("[LOG]llm_output","lenght of the output",len(llm_output['output']))
     # print("[LOG]llm_output",f"this is the llm_output['output]:{llm_output['output']}\n\n")
 
-    # print(json.dumps(llm_output, indent=2))
+    print(json.dumps(llm_output, indent=2))
     # print('[LOG]',llm_output['output'][1]['arguments'])
     
     # function calling
