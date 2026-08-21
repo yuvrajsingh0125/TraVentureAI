@@ -15,28 +15,28 @@ def page_tasks():# function so that when we import it doesn't automatically runs
 
     for message in st.session_state.messages:
         with st.chat_message(message['role']):
-            st.markdown(message['text'])
+            st.markdown(message['content'])
 
     user_input = st.chat_input('Type your task here...')
 
     if user_input:
-        input_list = {
+        # input_list = {
+        #     'role':'user',
+        #     'content':user_input
+        # }
+        message = {
             'role':'user',
             'content':user_input
         }
-        message = {
-            'role':'user',
-            'text':user_input
-        }
         st.session_state.messages.append(message)
         with st.chat_message(message['role']):
-            st.markdown(message['text'])
+            st.markdown(message['content'])
 
-        result = agentic_task(input_list)
+        result = agentic_task(st.session_state.messages)
 
         message = {
             'role':'assistant',
-            'text':result['text']
+            'content':result['text']
         }
         
         st.session_state.messages.append(message)
@@ -44,7 +44,7 @@ def page_tasks():# function so that when we import it doesn't automatically runs
         with st.chat_message(message['role']):
             typing_placeholder = st.empty()
             typing_text = ''
-            for character in message['text']:
+            for character in message['content']:
                 typing_text += character
                 typing_placeholder.markdown(typing_text)
                 time.sleep(0.01)
