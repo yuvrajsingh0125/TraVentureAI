@@ -1,3 +1,5 @@
+from turtle import st
+
 from databases import DBHelper
 from config import openai_client
 import datetime
@@ -115,237 +117,237 @@ def delete_task(arguments):
 tools= [
     {
         'type':'function',
-        'name':'save_task',
-        'description':"Save the task in MongoDB Atlas",
-        'parameters':{
-            'type':'object',
-            'properties':{
-                "title": {
-                    "type": "string",
-                    "description": "Title of the Task",
+        'function': {
+            'name':'save_task',
+            'description':"Save the task in MongoDB Atlas",
+            'parameters':{
+                'type':'object',
+                'properties':{
+                    "title": {
+                        "type": "string",
+                        "description": "Title of the Task",
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Description of the Task",
+                    },
+                    "action": {
+                        "type": "string",
+                        "description": "Action of the Task can be call, message or email",
+                    },
+                    "assignee_name": {
+                        "type": "string",
+                        "description": "Name of the contact person who will perfrom this Task",
+                    },
+                    "assignee_contact": {
+                        "type": "string",
+                        "description": "Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
+                    }
                 },
-                "description": {
-                    "type": "string",
-                    "description": "Description of the Task",
-                },
-                "action": {
-                    "type": "string",
-                    "description": "Action of the Task can be call, message or email",
-                },
-                "assignee_name": {
-                    "type": "string",
-                    "description": "Name of the contact person who will perfrom this Task",
-                },
-                "assignee_contact": {
-                    "type": "string",
-                    "description": "Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
-                }
+                'required':["title", "description", "action", "assignee_name", "assignee_contact"],
             },
-            'required':["title", "description", "action", "assignee_name", "assignee_contact"],
+        }
         },
-    },
     {
         'type':"function",
-        'name':"list_tasks",
-        'description':"Retrieve tasks from MongoDB. If a title is provided, return matching tasks. Otherwise return all tasks.",
-        'parameters':{
-            'type':'object',
-            'properties':{
-                "title":{
-                    "type":"string",
-                    "description":"Title of the Task"
-                },
-                "description": {
-                    "type": "string",
-                    "description": "Description of the Task",
-                },
-                "action": {
-                    "type": "string",
-                    "description": "Action of the Task can be call, message or email",
-                },
-                "assignee_name": {
-                    "type": "string",
-                    "description": "Name of the contact person who will perfrom this Task",
-                },
-                "assignee_contact": {
-                    "type": "string",
-                    "description": "Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
+        'function': {
+            'name':"list_tasks",
+            'description':"Retrieve tasks from MongoDB. If a title is provided, return matching tasks. Otherwise return all tasks.",
+            'parameters':{
+                'type':'object',
+                'properties':{
+                    "title":{
+                        "type":"string",
+                        "description":"Title of the Task"
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Description of the Task",
+                    },
+                    "action": {
+                        "type": "string",
+                        "description": "Action of the Task can be call, message or email",
+                    },
+                    "assignee_name": {
+                        "type": "string",
+                        "description": "Name of the contact person who will perfrom this Task",
+                    },
+                    "assignee_contact": {
+                        "type": "string",
+                        "description": "Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
+                    }
                 }
             }
         }
-    },
+        },
     {
         'type':"function",
-        'name':"update_task",
-        'description':"Update tasks in MongoDB Atlas. If a title is provided, update matching tasks. Otherwise return an error message.",
-        'parameters':{
-            'type':'object',
-            'properties':{
-                "title":{
-                    "type":"string",
-                    "description":"Title of the Task to be updated"
+        'function': {
+            'name':"update_task",
+            'description':"Update tasks in MongoDB Atlas. If a title is provided, update matching tasks. Otherwise return an error message.",
+            'parameters':{
+                'type':'object',
+                'properties':{
+                    "title":{
+                        "type":"string",
+                        "description":"Title of the Task to be updated"
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Updated description of the Task",
+                    },
+                    "action": {
+                        "type": "string",
+                        "description": "Updated Action of the Task",
+                    },
+                    "assignee_name": {
+                        "type": "string",
+                        "description": "Updated Name of the contact person who will perfrom this Task",
+                    },
+                    "assignee_contact": {
+                        "type": "string",
+                        "description": "Updated Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
+                    }
                 },
-                "description": {
-                    "type": "string",
-                    "description": "Updated description of the Task",
-                },
-                "action": {
-                    "type": "string",
-                    "description": "Updated Action of the Task",
-                },
-                "assignee_name": {
-                    "type": "string",
-                    "description": "Updated Name of the contact person who will perfrom this Task",
-                },
-                "assignee_contact": {
-                    "type": "string",
-                    "description": "Updated Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
-                }
-            },
-            'required':["title"],
+                'required':["title"],
+            }
         }
-    },
+        },
     {
         'type':"function",
-        'name':"delete_task",
-        'description':"Delete tasks from MongoDB Atlas. If a title is provided, delete matching tasks. Otherwise return an error message.",
-        'parameters':{
-            'type':'object',
-            'properties':{
-                "title":{
-                    "type":"string",
-                    "description":"Title of the Task to be deleted"
+        'function': {
+            'name':"delete_task",
+            'description':"Delete tasks from MongoDB Atlas. If a title is provided, delete matching tasks. Otherwise return an error message.",
+            'parameters':{
+                'type':'object',
+                'properties':{
+                    "title":{
+                        "type":"string",
+                        "description":"Title of the Task to be deleted"
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Description of the Task",
+                    },
+                    "action": {
+                        "type": "string",
+                        "description": "Action of the Task",
+                    },
+                    "assignee_name": {
+                        "type": "string",
+                        "description": "Name of the contact person who will perfrom this Task",
+                    },
+                    "assignee_contact": {
+                        "type": "string",
+                        "description": "Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
+                    }
                 },
-                "description": {
-                    "type": "string",
-                    "description": "Description of the Task",
-                },
-                "action": {
-                    "type": "string",
-                    "description": "Action of the Task",
-                },
-                "assignee_name": {
-                    "type": "string",
-                    "description": "Name of the contact person who will perfrom this Task",
-                },
-                "assignee_contact": {
-                    "type": "string",
-                    "description": "Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
-                }
-            },
-            'required':["title"]
+                'required':["title"]
+            }
         }
-    }
+        }
 ] 
 
 
 def agentic_task(input_list):
     # to pass data to the LLM and initialize the calling
-    response = openai_client.responses.create(
+    response = openai_client.chat.completions.create(
         model = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         # model = "Gemini 3.1 Flash Lite",
-        reasoning={'effort':'medium'},
-        input=[input_list],
+        messages=input_list,
         tools = tools
     )
     
     # getting the output
     llm_output = response.model_dump_json(indent = 2)
+    # print("[LOG]llm_output",llm_output)
     
     llm_output = json.loads(llm_output)
+    # print(json.dumps(llm_output, indent=2))
     
-    # these are all LOGS which were for debugging 
-    # print("\n\n")
     # print("[LOG]llm_output",llm_output)
-    # print("\n\n\n\n\n\n\n\n")
-    # print("[LOG]llm_output",llm_output['output'][1])
-    # print("[LOG]llm_output","lenght of the output",len(llm_output['output']))
-    # print("[LOG]llm_output",f"this is the llm_output['output]:{llm_output['output']}\n\n")
-
-    print(json.dumps(llm_output, indent=2))
-    # print('[LOG]',llm_output['output'][1]['arguments'])
+    # these are all LOGS which were for debugging 
     
-    # function calling
-    function_calls=[]
-    llm_messages=[]     
-    if len(llm_output['output']) != 0:
-        for item in llm_output['output']:
-            if item['type']=='function_call':
-                function_calls.append(item)
-                                    
-            elif item['type']=='message':
-                llm_messages.append(item)
-            
-        # the choice starts here what user will get in response
-        response_messages= []
-        if function_calls : #this is how we write in python rather than cheking the len
-            for function in function_calls:
-                function_name = function['name']
-                arguments = json.loads(function['arguments'])
-            
-                if function_name == 'save_task':
-                    save_task(arguments)
-                    message = {
+    
+    if len(llm_output['choices']) != 0:
+        finish_reason = llm_output['choices'][0]['finish_reason']
+        message_obj = llm_output['choices'][0]['message']
+    
+    
+        function_calls=[]
+        if finish_reason == 'stop':
+            print("[LOG]Finish reason: stop")
+            if message_obj['content']:
+                print("[LOG]Message content:", message_obj['content'])
+                message = {
+                    'role':'assistant',
+                    'text':message_obj['content']
+                }
+            else:
+                unexpected_errors = [
+                    "I received an unexpected response from the model.",
+                    "Something unusual happened while processing your request.",
+                    "The response format wasn't recognized."
+                    ]
+                message = {
+                    'role':'assistant',
+                    'text': random.choice(unexpected_errors)
+                    }   
+        
+        elif finish_reason == 'tool_calls':
+            print("[LOG]Finish reason: tool_calls")
+            if message_obj['tool_calls']:
+                print("[LOG]Tool calls:", message_obj['tool_calls'])
+                for tool_call in message_obj['tool_calls']:
+                    tool_name = tool_call['function']['name']
+                    tool_arguments = json.loads(tool_call['function']['arguments'])
+                    function_calls.append({'name': tool_name, 'arguments': tool_arguments})
+                    print(f"[LOG]Tool name: {tool_name}, Tool arguments: {tool_arguments}")
+
+            if function_calls:
+                response_messages= []
+                for function in function_calls:
+                    function_name = function['name']
+                    arguments = function['arguments']
+                
+                    if function_name == 'save_task':
+                        save_task(arguments)
+                        message = {
+                                "role": "assistant",
+                                "text": f"task : {arguments['title']} saved successufully"
+                            }
+                        response_messages.append(message['text'])
+                    
+                    if function_name == 'list_tasks':
+                        response = list_tasks(arguments)
+                        message = {
                             "role": "assistant",
-                            "text": f"task : {arguments['title']} saved successufully"
+                            "text": response
                         }
-                    response_messages.append(message['text'])
-                
-                if function_name == 'list_tasks':
-                    response = list_tasks(arguments)
-                    message = {
-                        "role": "assistant",
-                        "text": response
-                    }
-                    response_messages.append(message['text'])
-                
-                
-                if function_name == 'update_task':
-                    response =update_task(arguments)
-                    message = {
-                        "role": "assistant",
-                        "text": response
-                    }
-                    response_messages.append(message['text'])
-                
-                
-                if function_name == 'delete_task':
-                    delete_task(arguments)
-                    message = {
-                        "role": "assistant",
-                        "text": f"task : {arguments['title']} deleted successufully"
-                    }
-                    response_messages.append(message['text'])
-                
-                                 
-            final_message = "\n".join(response_messages) 
-            message = {
-                'role':'assistant',
-                'text':final_message
-            }
-            
+                        response_messages.append(message['text'])
                     
-        elif llm_messages:
-            for message in llm_messages:
-                for content in message['content']:
-                    if content['type']=='output_text':
-                        assistant_text=content['text']
-                    if content['text']:
+                    if function_name == 'update_task':
+                        response =update_task(arguments)
                         message = {
-                            'role':'assistant',
-                            'text':content['text']
+                            "role": "assistant",
+                            "text": response
                         }
-                    else:
-                        unexpected_errors = [
-                            "I received an unexpected response from the model.",
-                            "Something unusual happened while processing your request.",
-                            "The response format wasn't recognized."
-                        ]
-                        message = {
-                            'role':'assistant',
-                            'text': random.choice(unexpected_errors)
-                        }
+                        response_messages.append(message['text'])
                     
+                    if function_name == 'delete_task':
+                        delete_task(arguments)
+                        message = {
+                            "role": "assistant",
+                            "text": f"task : {arguments['title']} deleted successufully"
+                        }
+                        response_messages.append(message['text'])
+                
+                final_message = "\n".join(response_messages) 
+                message = {
+                    'role':'assistant',
+                    'text':final_message
+                }
+    
         else:
             unexpected_errors = [
                 "I received an unexpected response from the model.",
@@ -355,18 +357,17 @@ def agentic_task(input_list):
             message = {
                 'role':'assistant',
                 'text': random.choice(unexpected_errors)
-            }
-                            
+                }
     else :
-        # len(llm_output['output']) == 0 :
-        provider_errors = [
-            "The AI service is temporarily unavailable. Please try again.",
-            "The model is currently busy. Please retry in a moment.",
-            "The request timed out. Please try again."
-        ]
-        message = {
-            'role': 'assistant',
-            'text': random.choice(provider_errors)
-        }
-    
+            # len(llm_output['output']) == 0 :
+            provider_errors = [
+                "The AI service is temporarily unavailable. Please try again.",
+                "The model is currently busy. Please retry in a moment.",
+                "The request timed out. Please try again."
+            ]
+            message = {
+                'role': 'assistant',
+                'text': random.choice(provider_errors)
+            }
+        
     return message
