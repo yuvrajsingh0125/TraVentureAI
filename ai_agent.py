@@ -28,12 +28,7 @@ def save_task(task):
     return result
 
 #list tasks function
-def list_tasks(arguments):
-    # print(f"This is the arguments : {arguments}\n")
-    # print(json.dumps(llm_output['output'][1]['arguments'], indent=2))
-    # arguments = json.loads(llm_output['output'][1]['arguments'])
-    # print(f"[LOG]This is the arguments : {arguments}\n")
-                    
+def list_tasks(arguments):               
     query = {}
     for key, value in arguments.items():
         # print("[LOG]",key,value)
@@ -65,8 +60,6 @@ def update_task(arguments):
     print(f"[LOG-update]This is the arguments : {arguments}\n")
     query = {}
     for key, value in arguments.items():
-        # print("[LOG]",key,value)
-        # Make string searches case-insensitive (e.g., matching 'roman' with 'Roman')
         if isinstance(value, str):
             query[key] = {"$regex": f"^{value}$", "$options": "i"}
         else:
@@ -93,8 +86,6 @@ def delete_task(arguments):
     print(f"[LOG-delete]This is the arguments : {arguments}\n")
     query = {}
     for key, value in arguments.items():
-        # print("[LOG]",key,value)
-        # Make string searches case-insensitive (e.g., matching 'roman' with 'Roman')
         if isinstance(value, str):
             query[key] = {"$regex": f"^{value}$", "$options": "i"}
         else:
@@ -114,41 +105,9 @@ def delete_task(arguments):
     return response
 
 # 2. Define a list of callable tools for the model
-tools= [
-    {
-        'type':'function',
-        'function': {
-            'name':'save_task',
-            'description':"Save the task in MongoDB Atlas",
-            'parameters':{
-                'type':'object',
-                'properties':{
-                    "title": {
-                        "type": "string",
-                        "description": "Title of the Task",
-                    },
-                    "description": {
-                        "type": "string",
-                        "description": "Description of the Task",
-                    },
-                    "action": {
-                        "type": "string",
-                        "description": "Action of the Task can be call, message or email",
-                    },
-                    "assignee_name": {
-                        "type": "string",
-                        "description": "Name of the contact person who will perfrom this Task",
-                    },
-                    "assignee_contact": {
-                        "type": "string",
-                        "description": "Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
-                    }
-                },
-                'required':["title", "description", "action", "assignee_name", "assignee_contact"],
-            },
-        }
-        },
-    {
+registry = {
+    'list_tasks':{'function':list_tasks,
+    'schema':{
         'type':"function",
         'function': {
             'name':"list_tasks",
@@ -179,51 +138,18 @@ tools= [
                 }
             }
         }
-        },
-    {
+        }},
+    'save_task':{'function':save_task,'schema':{
         'type':"function",
         'function': {
-            'name':"update_task",
-            'description':"Update tasks in MongoDB Atlas. If a title is provided, update matching tasks. Otherwise return an error message.",
+            'name':"save_task",
+            'description':"Save the task in MongoDB Atlas",
             'parameters':{
                 'type':'object',
                 'properties':{
-                    "title":{
-                        "type":"string",
-                        "description":"Title of the Task to be updated"
-                    },
-                    "description": {
+                    "title": {
                         "type": "string",
-                        "description": "Updated description of the Task",
-                    },
-                    "action": {
-                        "type": "string",
-                        "description": "Updated Action of the Task",
-                    },
-                    "assignee_name": {
-                        "type": "string",
-                        "description": "Updated Name of the contact person who will perfrom this Task",
-                    },
-                    "assignee_contact": {
-                        "type": "string",
-                        "description": "Updated Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
-                    }
-                },
-                'required':["title"],
-            }
-        }
-        },
-    {
-        'type':"function",
-        'function': {
-            'name':"delete_task",
-            'description':"Delete tasks from MongoDB Atlas. If a title is provided, delete matching tasks. Otherwise return an error message.",
-            'parameters':{
-                'type':'object',
-                'properties':{
-                    "title":{
-                        "type":"string",
-                        "description":"Title of the Task to be deleted"
+                        "description": "Title of the Task",
                     },
                     "description": {
                         "type": "string",
@@ -231,7 +157,7 @@ tools= [
                     },
                     "action": {
                         "type": "string",
-                        "description": "Action of the Task",
+                        "description": "Action of the Task can be call, message or email",
                     },
                     "assignee_name": {
                         "type": "string",
@@ -242,12 +168,82 @@ tools= [
                         "description": "Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
                     }
                 },
-                'required':["title"]
-            }
+                'required':["title", "description", "action", "assignee_name", "assignee_contact"],
+            },
         }
+        }},
+    'update_task':{'function':update_task,'schema':{
+        'type':"function",
+        'function': {
+            'name':"update_task",
+            'description':"Update the task in MongoDB Atlas",
+            'parameters':{
+                'type':'object',
+                'properties':{
+                    "title": {
+                        "type": "string",
+                        "description": "Title of the Task",
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Description of the Task",
+                    },
+                    "action": {
+                        "type": "string",
+                        "description": "Action of the Task can be call, message or email",
+                    },
+                    "assignee_name": {
+                        "type": "string",
+                        "description": "Name of the contact person who will perfrom this Task",
+                    },
+                    "assignee_contact": {
+                        "type": "string",
+                        "description": "Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
+                    }
+                },
+                'required':["title", "description", "action", "assignee_name", "assignee_contact"],
+            },
         }
-] 
+        }},
+    'delete_task':{'function':delete_task,'schema':{
+        'type':"function",
+        'function': {
+            'name':"delete_task",
+            'description':"Delete the task from MongoDB Atlas",
+            'parameters':{
+                'type':'object',
+                'properties':{
+                    "title": {
+                        "type": "string",
+                        "description": "Title of the Task",
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Description of the Task",
+                    },
+                    "action": {
+                        "type": "string",
+                        "description": "Action of the Task can be call, message or email",
+                    },
+                    "assignee_name": {
+                        "type": "string",
+                        "description": "Name of the contact person who will perfrom this Task",
+                    },
+                    "assignee_contact": {
+                        "type": "string",
+                        "description": "Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
+                    }
+                },
+                'required':["title", "description", "action", "assignee_name", "assignee_contact"],
+            },
+        }
+        }}
+}
 
+tools = []
+for tool in registry:
+    tools.append(registry[tool]['schema'])
+    
 
 def agentic_task(input_list):
     # to pass data to the LLM and initialize the calling
@@ -260,14 +256,9 @@ def agentic_task(input_list):
     
     # getting the output
     llm_output = response.model_dump_json(indent = 2)
-    # print("[LOG]llm_output",llm_output)
     
     llm_output = json.loads(llm_output)
     # print(json.dumps(llm_output, indent=2))
-    
-    # print("[LOG]llm_output",llm_output)
-    # these are all LOGS which were for debugging 
-    
     
     if len(llm_output['choices']) != 0:
         finish_reason = llm_output['choices'][0]['finish_reason']
@@ -310,36 +301,8 @@ def agentic_task(input_list):
                     function_name = function['name']
                     arguments = function['arguments']
                 
-                    if function_name == 'save_task':
-                        save_task(arguments)
-                        message = {
-                                "role": "assistant",
-                                "text": f"task : {arguments['title']} saved successufully"
-                            }
-                        response_messages.append(message['text'])
-                    
-                    if function_name == 'list_tasks':
-                        response = list_tasks(arguments)
-                        message = {
-                            "role": "assistant",
-                            "text": response
-                        }
-                        response_messages.append(message['text'])
-                    
-                    if function_name == 'update_task':
-                        response =update_task(arguments)
-                        message = {
-                            "role": "assistant",
-                            "text": response
-                        }
-                        response_messages.append(message['text'])
-                    
-                    if function_name == 'delete_task':
-                        delete_task(arguments)
-                        message = {
-                            "role": "assistant",
-                            "text": f"task : {arguments['title']} deleted successufully"
-                        }
+                    if function_name in registry:
+                        function_to_call = registry[function_name]['function'](arguments)
                         response_messages.append(message['text'])
                 
                 final_message = "\n".join(response_messages) 
