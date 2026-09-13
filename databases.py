@@ -2,17 +2,22 @@ from config import MONGODB_URI
 from pymongo import MongoClient
 import json
 
+# Fix MongoDB Atlas SRV DNS resolution timeout on local Wi-Fi routers
+try:
+    import dns.resolver
+    dns.resolver.default_resolver = dns.resolver.Resolver(configure=False)
+    dns.resolver.default_resolver.nameservers = ['8.8.8.8', '8.8.4.4', '1.1.1.1']
+except Exception:
+    pass
 
 # Database References to perfrom direct CRUD operation
 mongo_client = MongoClient(MONGODB_URI)
-db = mongo_client['DelegateAI']
-tasks_collection = db['tasks']
-contact_collection = db['contacts']
+db = mongo_client['traventureai']
 
 
 class DBHelper:
 
-    def __init__(self, db_name='DelegateAI'):
+    def __init__(self, db_name='traventureai'):
         
         self.client = MongoClient(MONGODB_URI)
         self.db = self.client[db_name]

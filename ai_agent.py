@@ -1,5 +1,3 @@
-from turtle import st
-
 from databases import DBHelper
 from config import openai_client
 import datetime
@@ -106,6 +104,46 @@ def delete_task(arguments):
 
 # 2. Define a list of callable tools for the model
 registry = {
+    'outer_trip':{'function':outer_trip,'schema':{
+        'type':"function",
+        'function': {
+            'name':"outer_trip",
+            'description':"Save the trip in MongoDB Atlas",
+            'parameters':{
+                'type':'object',
+                'properties':{
+                    "title": {
+                        "type": "string",
+                        "description": "Title of the Trip",
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Description of the trip",
+                    },
+                    "duration": {
+                        "type": "string",
+                        "description": "number of days and nights or the trip",
+                    },
+                    "start_date":{
+                        'type' : 'string',
+                        'description': 'starting date of the trip'
+                        },
+                    "end_date":{
+                        'type' : 'string',
+                        'description': 'ending date of the trip'
+                        },
+                    "destination": {
+                        "type": "string",
+                        "description": "Name of the place/destination where the trip would lead to ",
+                    },
+                    "budget": {
+                        "type": "string",
+                        "description": "budget of the trip in which we need to keep the trip",
+                    }
+                },
+                'required':['destination','duration'],
+        }
+        }},
     'list_tasks':{'function':list_tasks,
     'schema':{
         'type':"function",
@@ -239,7 +277,7 @@ registry = {
         }
         }}
 }
-
+}
 tools = []
 for tool in registry:
     tools.append(registry[tool]['schema'])
