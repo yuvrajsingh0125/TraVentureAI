@@ -1,106 +1,59 @@
-from databases import DBHelper
 from config import openai_client
 import datetime
 import json
 import random
+from databases import db
 
-db_helper = DBHelper()
-db_helper.select_collection('tasks')
+# db.select_collection('trips')
 
-# 1. save function
-def save_task(task):
-    # Adding 2 more keys in task
-    task['status'] = 'pending'
-    task['created_at'] = datetime.datetime.now()
-    db_helper.save(task)
 
-    result = (
-        f"Task saved successfully as **pending** \n\n",
-        f"**Action** {task['action']} \n\n",
-        f"**Title** {task['title']} \n\n",
-        f"**Contact person name** {task['asignee_name']} \n\n",
-        # f"**asignee contact** {task['asignee_contact']} \n\n",
-        f"**Description** {task['description']} \n\n"
-    )
-
-    return result
-
-#list tasks function
-def list_tasks(arguments):               
-    query = {}
-    for key, value in arguments.items():
-        # print("[LOG]",key,value)
-        # Make string searches case-insensitive (e.g., matching 'roman' with 'Roman')
-        if isinstance(value, str):
-            query[key] = {"$regex": f"^{value}$", "$options": "i"}
-        else:
-            query[key] = value
-
-    print(f"[LOG-list]This is the query : {query}\n")
-
-    document = db_helper.retrieve(query)
+def outer_trip(arguments):
+    arguments['status']='planning'
+    arguments['created_at']= datetime.datetime.now()
+    arguments['tripPlan'] = []
+    # as you told about the return value but i'm not able to fugure it out that which one will work so tell me that and then 
+    result = db['trips'].insert_one(arguments)
+    trip_id= result.inserted_id
     
-    if not document:
-        return "No task matched your request."
-    else:
-        response = ""
-        
-        for task in document:
-            response+=(
-                f"📌 **Title**: {task.get('title', 'No Title')},\n\n"
-                f"📝 **Description**: {task.get('description', 'No Description')}\n\n"
-                f"===================================================================\n\n"
-            )
-
-    return response
-
-def update_task(arguments):
-    print(f"[LOG-update]This is the arguments : {arguments}\n")
-    query = {}
-    for key, value in arguments.items():
-        if isinstance(value, str):
-            query[key] = {"$regex": f"^{value}$", "$options": "i"}
-        else:
-            query[key] = value
-
-    print(f"[LOG-update]This is the query : {query}\n")
-
-    document = db_helper.update({'title':query['title']},arguments)
+    generate_itinerary(trip_id, arguments)
     
-    if not document:
-        return "No task matched your request."
-    else:
-        pass
-    response = "✅ Task updated successfully!\n\n"
-    response += "Updated fields:\n\n"
+    
+def generate_itinerary(trip_id, arguments):
+    # cant think of anything yet let's simplify this code file first remove the unnecessary part and then continue 
+    prompt = f"""you are a master trip planner having experiene in the travel industry of decades now you are given a task to plan a trip itinerary from the following things mentioned below
+    
+    {arguments['destination']}: is the place/destionation this trip will be to
+    {arguments['duration']}: will be how long this trip/itinerary would be 
+    {arguments.get('budget', 'No budget specified')}:if you are provided with this then this is the limit the expense of this trip should be 
+    
+    now using these elements the trip will be designed and the output will be while the output should only be in JSON :
+    tripPlan:[
+        day:[dayNumber,
+            dayType,
+            activities:[{place, time, type ,reason} ],
+            stops: [{place, time, type} ]
+    ]
+    
+    in this 
+    day: the will contain data of each day
+    dayNumber: the number of the day 
+    dayType: the type/style of experience that this day would be around  
+    activities: would be a list of all the activites planned on this day which will include the place of activity, time of visit, type of experience , and the reason why this place is recommended
+    stops: are the places that are recomended during travel wether to just see or for meals 
+    """
+    response = openai_client.chat.completions.create(
+            # model = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            model = "gemini-3.1-flash-lite",
+            messages=[{"role": "user", "content": prompt}]            
+        )
+    
+    llm_output = json.loads(response.model_dump_json(indent=2))
+    content = llm_output['choices'][0]['message']['content']
+    trip_plan = json.loads(content)
+    trip_plan['trip_id']=trip_id
+    # now as of it think we're all good but we need to add a function to update the tripPlan in the trips collection with the tripPlan id so that we can easily access it later on
+    db['trips'].update_one({'_id': trip_id}, {'$set': {'tripPlan': trip_plan['tripPlan']}})
 
-    for key, value in arguments.items():
-        response += f"• **{key}** : {value}\n\n"
-
-    return response
-
-
-def delete_task(arguments):
-    print(f"[LOG-delete]This is the arguments : {arguments}\n")
-    query = {}
-    for key, value in arguments.items():
-        if isinstance(value, str):
-            query[key] = {"$regex": f"^{value}$", "$options": "i"}
-        else:
-            query[key] = value
-        
-    result = db_helper.delete({'title':query['title']})
-
-    if not result:
-        return "No task matched your request."
-    else:
-        pass
-    response = "✅ Task deleted successfully!\n\n"
-    response += "Deleted task:\n\n"
-    response += f"📌 **Title**: {arguments.get('title', 'No Title')}\n\n"
-    response += f"📝 **Description**: {arguments.get('description', 'No Description')}\n\n"
-
-    return response
 
 # 2. Define a list of callable tools for the model
 registry = {
@@ -121,7 +74,7 @@ registry = {
                         "description": "Description of the trip",
                     },
                     "duration": {
-                        "type": "string",
+                        "type": "integer",
                         "description": "number of days and nights or the trip",
                     },
                     "start_date":{
@@ -144,139 +97,7 @@ registry = {
                 'required':['destination','duration'],
         }
         }},
-    'list_tasks':{'function':list_tasks,
-    'schema':{
-        'type':"function",
-        'function': {
-            'name':"list_tasks",
-            'description':"Retrieve tasks from MongoDB. If a title is provided, return matching tasks. Otherwise return all tasks.",
-            'parameters':{
-                'type':'object',
-                'properties':{
-                    "title":{
-                        "type":"string",
-                        "description":"Title of the Task"
-                    },
-                    "description": {
-                        "type": "string",
-                        "description": "Description of the Task",
-                    },
-                    "action": {
-                        "type": "string",
-                        "description": "Action of the Task can be call, message or email",
-                    },
-                    "assignee_name": {
-                        "type": "string",
-                        "description": "Name of the contact person who will perfrom this Task",
-                    },
-                    "assignee_contact": {
-                        "type": "string",
-                        "description": "Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
-                    }
-                }
-            }
-        }
-        }},
-    'save_task':{'function':save_task,'schema':{
-        'type':"function",
-        'function': {
-            'name':"save_task",
-            'description':"Save the task in MongoDB Atlas",
-            'parameters':{
-                'type':'object',
-                'properties':{
-                    "title": {
-                        "type": "string",
-                        "description": "Title of the Task",
-                    },
-                    "description": {
-                        "type": "string",
-                        "description": "Description of the Task",
-                    },
-                    "action": {
-                        "type": "string",
-                        "description": "Action of the Task can be call, message or email",
-                    },
-                    "assignee_name": {
-                        "type": "string",
-                        "description": "Name of the contact person who will perfrom this Task",
-                    },
-                    "assignee_contact": {
-                        "type": "string",
-                        "description": "Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
-                    }
-                },
-                'required':["title", "description", "action", "assignee_name", "assignee_contact"],
-            },
-        }
-        }},
-    'update_task':{'function':update_task,'schema':{
-        'type':"function",
-        'function': {
-            'name':"update_task",
-            'description':"Update the task in MongoDB Atlas",
-            'parameters':{
-                'type':'object',
-                'properties':{
-                    "title": {
-                        "type": "string",
-                        "description": "Title of the Task",
-                    },
-                    "description": {
-                        "type": "string",
-                        "description": "Description of the Task",
-                    },
-                    "action": {
-                        "type": "string",
-                        "description": "Action of the Task can be call, message or email",
-                    },
-                    "assignee_name": {
-                        "type": "string",
-                        "description": "Name of the contact person who will perfrom this Task",
-                    },
-                    "assignee_contact": {
-                        "type": "string",
-                        "description": "Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
-                    }
-                },
-                'required':["title", "description", "action", "assignee_name", "assignee_contact"],
-            },
-        }
-        }},
-    'delete_task':{'function':delete_task,'schema':{
-        'type':"function",
-        'function': {
-            'name':"delete_task",
-            'description':"Delete the task from MongoDB Atlas",
-            'parameters':{
-                'type':'object',
-                'properties':{
-                    "title": {
-                        "type": "string",
-                        "description": "Title of the Task",
-                    },
-                    "description": {
-                        "type": "string",
-                        "description": "Description of the Task",
-                    },
-                    "action": {
-                        "type": "string",
-                        "description": "Action of the Task can be call, message or email",
-                    },
-                    "assignee_name": {
-                        "type": "string",
-                        "description": "Name of the contact person who will perfrom this Task",
-                    },
-                    "assignee_contact": {
-                        "type": "string",
-                        "description": "Phone or email or any other type of valid medium of contact of the person who will perfrom this Task",
-                    }
-                },
-                'required':["title", "description", "action", "assignee_name", "assignee_contact"],
-            },
-        }
-        }}
-}
+    },
 }
 tools = []
 for tool in registry:
@@ -341,7 +162,7 @@ def agentic_task(input_list):
                 
                     if function_name in registry:
                         function_to_call = registry[function_name]['function'](arguments)
-                        response_messages.append(message['text'])
+                        # response_messages.append(message['text'])
                 
                 final_message = "\n".join(response_messages) 
                 message = {
