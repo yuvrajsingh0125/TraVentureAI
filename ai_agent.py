@@ -17,6 +17,8 @@ def outer_trip(arguments):
     
     generate_itinerary(trip_id, arguments)
     
+    return 'Trip created successfully with ID: {}'.format(trip_id)
+    
     
 def generate_itinerary(trip_id, arguments):
     # cant think of anything yet let's simplify this code file first remove the unnecessary part and then continue 
@@ -53,7 +55,7 @@ def generate_itinerary(trip_id, arguments):
     trip_plan['trip_id']=trip_id
     # now as of it think we're all good but we need to add a function to update the tripPlan in the trips collection with the tripPlan id so that we can easily access it later on
     db['trips'].update_one({'_id': trip_id}, {'$set': {'tripPlan': trip_plan['tripPlan']}})
-
+    return 'Trip itinerary generated and saved successfully for trip ID: {}'.format(trip_id)
 
 # 2. Define a list of callable tools for the model
 registry = {
