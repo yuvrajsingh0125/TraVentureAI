@@ -29,12 +29,12 @@ def generate_itinerary(trip_id, arguments):
     {arguments.get('budget', 'No budget specified')}:if you are provided with this then this is the limit the expense of this trip should be 
     
     now using these elements the trip will be designed and the output will be while the output should only be in JSON :
-    tripPlan:[
+    tripPlan:{{[
         day:[dayNumber,
             dayType,
-            activities:[{place, time, type ,reason} ],
-            stops: [{place, time, type} ]
-    ]
+            activities:[place, time, type ,reason ],
+            stops: [place, time, type ]
+    ]}}
     
     in this 
     day: the will contain data of each day
@@ -51,10 +51,14 @@ def generate_itinerary(trip_id, arguments):
     
     llm_output = json.loads(response.model_dump_json(indent=2))
     content = llm_output['choices'][0]['message']['content']
-    trip_plan = json.loads(content)
-    trip_plan['trip_id']=trip_id
-    # now as of it think we're all good but we need to add a function to update the tripPlan in the trips collection with the tripPlan id so that we can easily access it later on
-    db['trips'].update_one({'_id': trip_id}, {'$set': {'tripPlan': trip_plan['tripPlan']}})
+    raw_content = content.strip()
+    if raw_content.startswith("```"):
+        raw_content = raw_content.split("\n", 1)[1] if "\n" in raw_content else raw_content[3:]
+    if raw_content.endswith("```"):
+        raw_content = raw_content.rsplit("```", 1)[0]
+    trip_plan = json.loads(raw_content.strip())
+    plan_data = trip_plan.get('tripPlan', trip_plan) if isinstance(trip_plan, dict) else trip_plan
+    db['trips'].update_one({'_id': trip_id}, {'$set': {'tripPlan': plan_data}})
     return 'Trip itinerary generated and saved successfully for trip ID: {}'.format(trip_id)
 
 # 2. Define a list of callable tools for the model
@@ -125,51 +129,66 @@ def agentic_task(input_list):
         finish_reason = llm_output['choices'][0]['finish_reason']
         message_obj = llm_output['choices'][0]['message']
     
-    
-        function_calls=[]
         if finish_reason == 'stop':
             print("[LOG]Finish reason: stop")
-            if message_obj['content']:
+            if message_obj.get('content'):
                 print("[LOG]Message content:", message_obj['content'])
                 message = {
-                    'role':'assistant',
-                    'text':message_obj['content']
+                    'role': 'assistant',
+                    'text': message_obj['content']
                 }
             else:
                 unexpected_errors = [
                     "I received an unexpected response from the model.",
                     "Something unusual happened while processing your request.",
                     "The response format wasn't recognized."
-                    ]
+                ]
                 message = {
-                    'role':'assistant',
+                    'role': 'assistant',
                     'text': random.choice(unexpected_errors)
-                    }   
+                }   
         
         elif finish_reason == 'tool_calls':
             print("[LOG]Finish reason: tool_calls")
-            if message_obj['tool_calls']:
-                print("[LOG]Tool calls:", message_obj['tool_calls'])
-                for tool_call in message_obj['tool_calls']:
+            tool_calls = message_obj.get('tool_calls', [])
+            if tool_calls:
+                print("[LOG]Tool calls:", tool_calls)
+                # 1. Append assistant message containing tool_calls
+                input_list.append({
+                    'role': 'assistant',
+                    'content': message_obj.get('content'),
+                    'tool_calls': tool_calls
+                })
+
+                # 2. Execute each tool and append tool result message with tool_call_id
+                for tool_call in tool_calls:
+                    tool_id = tool_call.get('id')
                     tool_name = tool_call['function']['name']
                     tool_arguments = json.loads(tool_call['function']['arguments'])
-                    function_calls.append({'name': tool_name, 'arguments': tool_arguments})
                     print(f"[LOG]Tool name: {tool_name}, Tool arguments: {tool_arguments}")
 
-            if function_calls:
-                response_messages= []
-                for function in function_calls:
-                    function_name = function['name']
-                    arguments = function['arguments']
-                
-                    if function_name in registry:
-                        function_to_call = registry[function_name]['function'](arguments)
-                        # response_messages.append(message['text'])
-                
-                final_message = "\n".join(response_messages) 
+                    if tool_name in registry:
+                        tool_result = registry[tool_name]['function'](tool_arguments)
+                    else:
+                        tool_result = f"Error: Tool '{tool_name}' not found."
+
+                    input_list.append({
+                        'role': 'tool',
+                        'tool_call_id': tool_id,
+                        'content': str(tool_result)
+                    })
+
+                # 3. Call the model again with the tool results so it can respond to the user
+                return agentic_task(input_list)
+            else:
+                unexpected_errors = [
+                    "I received an unexpected response from the model.",
+                    "Something unusual happened while processing your request.",
+                    "The response format wasn't recognized."
+                ]
                 message = {
-                    'role':'assistant',
-                    'text':final_message
+                    'role': 'assistant',
+                    'text': random.choice(unexpected_errors)
                 }
     
         else:

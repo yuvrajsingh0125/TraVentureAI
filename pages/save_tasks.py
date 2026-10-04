@@ -14,8 +14,9 @@ def page_tasks():# function so that when we import it doesn't automatically runs
         st.session_state.messages = []
 
     for message in st.session_state.messages:
-        with st.chat_message(message['role']):
-            st.markdown(message['content'])
+        if message.get('role') in ['user', 'assistant'] and message.get('content'):
+            with st.chat_message(message['role']):
+                st.markdown(message['content'])
 
     user_input = st.chat_input('Type your task here...')
 
