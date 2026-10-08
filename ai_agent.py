@@ -61,6 +61,88 @@ def generate_itinerary(trip_id, arguments):
     db['trips'].update_one({'_id': trip_id}, {'$set': {'tripPlan': plan_data}})
     return 'Trip itinerary generated and saved successfully for trip ID: {}'.format(trip_id)
 
+def get_itinerary(arguments):
+    query = {}
+    for key, value in arguments.items():
+        if value is not None and value != "":
+            if isinstance(value, str):
+                query[key] = {"$regex": f"^{value}$", "$options": "i"}
+            else:
+                query[key] = value
+
+    print(f"[LOG-get_itinerary] Query: {query}")
+    trips = list(db['trips'].find(query))
+
+    if len(trips) == 0:
+        return f"No trips found matching your request for {arguments.get('destination', 'the specified destination')}."
+
+    elif len(trips) == 1:
+        trip = trips[0]
+        lines = [
+            f"Title: {trip.get('title', 'Trip to ' + str(trip.get('destination')))}",
+            f"Destination: {trip.get('destination')}",
+            f"Duration: {trip.get('duration')} days",
+        ]
+        if trip.get('budget'):
+            lines.append(f"Budget: {trip.get('budget')}")
+        if trip.get('start_date') and trip.get('end_date'):
+            lines.append(f"Dates: {trip.get('start_date')} to {trip.get('end_date')}")
+        if trip.get('description'):
+            lines.append(f"Description: {trip.get('description')}")
+
+        trip_plan = trip.get('tripPlan', [])
+        if trip_plan:
+            lines.append("\nItinerary Plan:")
+            for day in trip_plan:
+                day_num = day.get('dayNumber', '')
+                day_type = day.get('dayType', '')
+                lines.append(f"\nDay {day_num}: {day_type}")
+
+                activities = day.get('activities', [])
+                if activities:
+                    lines.append("Activities:")
+                    for act in activities:
+                        if isinstance(act, dict):
+                            place = act.get('place', '')
+                            time_val = act.get('time', '')
+                            act_type = act.get('type', '')
+                            reason = act.get('reason', '')
+                            time_str = f"{time_val} - " if time_val else ""
+                            type_str = f" ({act_type})" if act_type else ""
+                            reason_str = f": {reason}" if reason else ""
+                            lines.append(f"- {time_str}{place}{type_str}{reason_str}")
+                        else:
+                            lines.append(f"- {act}")
+
+                stops = day.get('stops', [])
+                if stops:
+                    lines.append("Stops / Meals:")
+                    for stop in stops:
+                        if isinstance(stop, dict):
+                            place = stop.get('place', '')
+                            time_val = stop.get('time', '')
+                            stop_type = stop.get('type', '')
+                            time_str = f"{time_val} - " if time_val else ""
+                            type_str = f" ({stop_type})" if stop_type else ""
+                            lines.append(f"- {time_str}{place}{type_str}")
+                        else:
+                            lines.append(f"- {stop}")
+        else:
+            lines.append("\nNo itinerary plan details found for this trip.")
+
+        return "\n".join(lines)
+
+    else:
+        lines = [f"Found {len(trips)} trips matching your request. Please specify which one you would like to view:"]
+        for i, trip in enumerate(trips, 1):
+            title = trip.get('title', 'Untitled Trip')
+            dest = trip.get('destination', 'Unknown')
+            duration = f"{trip.get('duration', 'N/A')} days"
+            dates = f"{trip.get('start_date', 'N/A')} to {trip.get('end_date', 'N/A')}" if trip.get('start_date') else "Dates not set"
+            lines.append(f"{i}. {title} - {dest} ({duration}, {dates})")
+        return "\n".join(lines)
+
+
 # 2. Define a list of callable tools for the model
 registry = {
     'outer_trip':{'function':outer_trip,'schema':{
@@ -103,6 +185,30 @@ registry = {
                 'required':['destination','duration'],
         }
         }},
+    },
+    'get_itinerary':{
+        'function': get_itinerary,
+        'schema': {
+            'type': "function",
+            'function': {
+                'name': "get_itinerary",
+                'description': "Retrieve an existing trip itinerary from MongoDB Atlas by destination and optional title",
+                'parameters': {
+                    'type': 'object',
+                    'properties': {
+                        "destination": {
+                            "type": "string",
+                            "description": "Name of the destination to retrieve the trip itinerary for",
+                        },
+                        "title": {
+                            "type": "string",
+                            "description": "Optional title of the trip to filter if multiple trips exist for the destination",
+                        }
+                    },
+                    'required': ['destination'],
+                }
+            }
+        }
     },
 }
 tools = []
