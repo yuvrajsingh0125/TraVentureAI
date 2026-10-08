@@ -2,38 +2,42 @@
 
 ## Repository Snapshot
 
-TraVentureAI is a Streamlit application backed by MongoDB Atlas and Google AI Studio (Gemini 3.1 Flash-Lite via the OpenAI-compatible API). The codebase has shifted from its early task-delegation foundation to active travel assistant functionality. Trip creation and automated itinerary generation are now working end-to-end.
+TraVentureAI is currently a Streamlit application backed by MongoDB and an OpenAI-compatible model API. The working product is a task delegation and outbound-call automation prototype, not yet the full travel assistant described in the Traventure plan.
 
 ## What Works Today
 
-- **Conversational Trip Creation:** Plain-text trip requests are parsed by the LLM and dispatched to the `outer_trip` tool.
-- **Automated Itinerary Generation:** `outer_trip` saves the trip metadata to MongoDB Atlas (`traventureai.trips`) and automatically calls `generate_itinerary`, which generates structured daily plans (`activities` and `stops`) and persists them into the trip document.
-- **Two-Way Agentic Tool Loop:** Proper Chat Completions tool calling loop with `tool_call_id` linkage and recursive assistant completion.
-- **Robust Parsing:** Strips markdown code fences from LLM-generated JSON before updating documents.
-- **Dynamic Tool Registry:** Clean registry pattern mapping tool schemas to python functions in `ai_agent.py`.
-- **Database Architecture:** MongoDB Atlas connection with Atlas SRV DNS fixes and dedicated `traventureai` database with `trips` collection.
-- **Legacy Cleanup:** Outdated task execution and outbound call workflows have been isolated/stubbed to avoid cluttering travel development.
+- Chat-based task intake in the Save Tasks page
+- MongoDB CRUD for tasks and contacts
+- A task execution flow that can place outbound calls through ElevenLabs
+- A dashboard for checking conversation and task status
+- Basic modular separation between UI pages, the AI agent layer, and the call executor
 
 ## Main Gaps Relative to the Traventure Plan
 
-- **Itinerary Retrieval & Updates:** `get_itinerary` and `update_itinerary` tools are not yet implemented.
-- **External Travel Integrations:** No provider abstractions for Maps, Google Places, hotel/restaurant discovery, or weather APIs yet.
-- **Active Trip Context / Memory:** Conversation history currently lives in Streamlit session state and resets on app restart; no persistent active trip context or Redis working memory.
-- **Domain-Specific UI:** The Streamlit interface still uses the legacy page names (`Save Tasks`) rather than a dedicated trip dashboard and planner view.
+- No trip model or itinerary model exists yet
+- No travel-specific tools such as hotel search, restaurant search, directions, or weather are implemented
+- No explicit short-term session memory or active trip context layer is present
+- No provider abstraction layer for maps or other travel services exists yet
+- The current call workflow is business/task oriented rather than travel oriented
+- The code still reflects the original DelegateAI-style naming and collections
 
 ## Architectural Observations
 
-- **Clean Tool Chaining:** Chaining `outer_trip` → `generate_itinerary` internally without forcing intermediate LLM interactions keeps the user confirmation flow simple and reliable.
-- **Nested Itinerary Model:** Keeping `tripPlan` embedded within the trip document matches document database strengths and simplifies queries.
-- **Provider Isolation:** LLM interactions remain provider-agnostic through the standard OpenAI-compatible client interface, facilitating easy model switching.
+- The project already has a useful base for tool-driven automation
+- The current structure is page-driven and could support a travel assistant UI without a full rewrite
+- MongoDB is already in place, which can later store trips, itineraries, and conversation state
+- The outbound-call flow demonstrates a practical communication pipeline, which matches one part of the plan
 
-## Recommended Next Steps
+## Recommended Next Step
 
-1. **Implement `get_itinerary`:** Allow the user to ask for and inspect existing trip itineraries by destination and title.
-2. **Implement `update_itinerary`:** Support conversational modifications (adding/removing activities or modifying days).
-3. **Rename/Refactor UI:** Transition `save_tasks.py` into a travel-specific trip planner page.
-4. **Maps / Places Integration:** Introduce provider abstractions for location and place search.
+The best next move is to introduce a travel-domain data model and one or two concrete travel tools while keeping the existing app shell. That would let the codebase start matching the plan without disrupting the current working prototype.
+
+## Risks
+
+- Documentation drift if the README continues to describe the repo as a generic agent framework
+- Name and collection mismatches if travel entities are added without a migration plan
+- Tight coupling to provider-specific APIs if travel integrations are added too early
 
 ## Summary
 
-The repository has successfully crossed the foundational milestone: the domain model is firmly travel-oriented, and the first complete travel toolchain (`outer_trip` + `generate_itinerary`) is verified and storing live trips in MongoDB Atlas. Future iterations can focus on itinerary retrieval, updates, and external travel API integrations.
+The repo is in a transition state: the product plan is clearly travel-focused, but the implementation is still the earlier task/call prototype. The current code is a usable foundation, but the next milestone should shift the domain model from tasks to trips.
