@@ -16,9 +16,10 @@ The repository has transitioned from an early task-automation prototype to the a
 
 - **Agentic Tool Loop:** Two-way conversational agent loop using Chat Completions API with tool calling (`tool_calls` dispatch, `tool_call_id` result feedback, and recursive LLM response).
 - **Dynamic Tool Registry:** Registry in `ai_agent.py` mapping tool schemas to python functions.
-- **Trip & Itinerary Creation:**
+- **Active Travel Tools:**
   - `outer_trip`: Registered travel tool that captures trip parameters (`destination`, `duration`, `budget`, `dates`), inserts the trip shell into MongoDB, and triggers itinerary generation.
   - `generate_itinerary`: Chained internal generator that prompts the LLM for a structured, day-by-day itinerary (`activities` and `stops`) and persists `tripPlan` directly into the trip document.
+  - `get_itinerary`: Registered travel tool that retrieves existing trip itineraries by destination and title, returning channel-agnostic plain structured text with multi-trip disambiguation.
 - **Database Architecture:** MongoDB Atlas database `traventureai`, collection `trips`, with direct collection access and Atlas SRV DNS fixes.
 - **UI:** Streamlit chat interface with full conversation history and filtered rendering.
 - **Legacy Cleanup:** Outbound calling pipeline (`caller_agent.py`, `execute_calls.py`) stubbed out to keep the focus on travel workflows.
@@ -26,7 +27,7 @@ The repository has transitioned from an early task-automation prototype to the a
 ### Main Entry Points
 
 - [app.py](file:///mnt/Data/1YUVRAJ/program/project/TraVentureAI/app.py) — Streamlit entry point and navigation
-- [ai_agent.py](file:///mnt/Data/1YUVRAJ/program/project/TraVentureAI/ai_agent.py) — Agent loop, tool registry, `outer_trip`, `generate_itinerary`
+- [ai_agent.py](file:///mnt/Data/1YUVRAJ/program/project/TraVentureAI/ai_agent.py) — Agent loop, tool registry, `outer_trip`, `get_itinerary`, `generate_itinerary`
 - [databases.py](file:///mnt/Data/1YUVRAJ/program/project/TraVentureAI/databases.py) — MongoDB Atlas connection and `traventureai` database reference
 - [pages/save_tasks.py](file:///mnt/Data/1YUVRAJ/program/project/TraVentureAI/pages/save_tasks.py) — Interactive chat UI for travel planning
 - [pages/dashboard.py](file:///mnt/Data/1YUVRAJ/program/project/TraVentureAI/pages/dashboard.py) — Dashboard view

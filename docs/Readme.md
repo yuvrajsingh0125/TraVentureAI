@@ -1,49 +1,54 @@
 # TraVentureAI
 
-> A travel-focused AI assistant project that is being built as a real application on top of a reusable agent core.
+> An AI-powered travel assistant built as a conversational trip planner on top of a reusable agent core.
 
 ---
 
 ## What This Repository Is
 
-TraVentureAI is the working repository for the Traventure project plan. The long-term goal is to deliver a travel assistant that can help with trip planning, itineraries, maps, weather, location-aware recommendations, and communication workflows.
+TraVentureAI is the working repository for the Traventure travel assistant project. The goal is to provide travelers with an intelligent conversational assistant that helps with trip planning, structured itineraries, places discovery, maps, weather, and travel workflows.
 
-At the moment, the codebase is still centered on a task delegation and outbound-call workflow. That is the current implementation surface, and the travel domain described in the project plan has not yet been fully implemented.
-
----
-
-## Current Implementation
-
-- Streamlit app with page navigation
-- Task capture through a chat-style interface
-- MongoDB-backed CRUD for tasks and contacts
-- Task execution pipeline for outbound calls
-- ElevenLabs outbound call integration
-- Dashboard for checking conversation and task status
-
-### Main entry points
-
-- [app.py](app.py)
-- [ai_agent.py](ai_agent.py)
-- [caller_agent.py](caller_agent.py)
-- [pages/save_tasks.py](pages/save_tasks.py)
-- [pages/dashboard.py](pages/dashboard.py)
-- [pages/execute_calls.py](pages/execute_calls.py)
+The repository has transitioned from an early task-automation prototype to the active Traventure travel architecture. The travel data model is locked, MongoDB trip persistence is active, and the core agentic tool-execution loop is running with Google AI Studio's Gemini model.
 
 ---
 
-## Traventure Direction
+## Current Implementation Status
 
-The project plan defines Traventure as a travel assistant built on a loosely coupled MegaDelegateAI core. The key product goals are:
+- **Agentic Tool Loop:** Two-way conversational agent loop using Chat Completions API with tool calling (`tool_calls` dispatch, `tool_call_id` result feedback, and recursive LLM response).
+- **Dynamic Tool Registry:** Registry in `ai_agent.py` mapping tool schemas to python functions.
+- **Active Travel Tools:**
+  - `outer_trip`: Registered travel tool that captures trip parameters (`destination`, `duration`, `budget`, `dates`), inserts the trip shell into MongoDB, and triggers itinerary generation.
+  - `generate_itinerary`: Chained internal generator that prompts the LLM for a structured, day-by-day itinerary (`activities` and `stops`) and persists `tripPlan` directly into the trip document.
+  - `get_itinerary`: Registered travel tool that retrieves existing trip itineraries by destination and title, returning channel-agnostic plain structured text with multi-trip disambiguation.
+- **Database Architecture:** MongoDB Atlas database `traventureai`, collection `trips`, with direct collection access and Atlas SRV DNS fixes.
+- **UI:** Streamlit chat interface with full conversation history and filtered rendering.
+- **Legacy Cleanup:** Outbound calling pipeline (`caller_agent.py`, `execute_calls.py`) stubbed out to keep the focus on travel workflows.
 
-- Create and manage trips
-- Build and update itineraries conversationally
-- Find places, hotels, and restaurants
-- Get directions, weather, and location-aware suggestions
-- Keep trip context across a conversation
-- Support voice and communication channels later
+### Main Entry Points
 
-The plan also treats maps and provider abstractions as major architecture pieces rather than simple UI integrations.
+- [app.py](file:///mnt/Data/1YUVRAJ/program/project/TraVentureAI/app.py) — Streamlit entry point and navigation
+- [ai_agent.py](file:///mnt/Data/1YUVRAJ/program/project/TraVentureAI/ai_agent.py) — Agent loop, tool registry, `outer_trip`, `get_itinerary`, `generate_itinerary`
+- [databases.py](file:///mnt/Data/1YUVRAJ/program/project/TraVentureAI/databases.py) — MongoDB Atlas connection and `traventureai` database reference
+- [pages/save_tasks.py](file:///mnt/Data/1YUVRAJ/program/project/TraVentureAI/pages/save_tasks.py) — Interactive chat UI for travel planning
+- [pages/dashboard.py](file:///mnt/Data/1YUVRAJ/program/project/TraVentureAI/pages/dashboard.py) — Dashboard view
+
+---
+
+## Trip Data Model
+
+```text
+trip
+  title, destination, start_date, end_date,
+  duration, budget, budgetBreakdown,
+  description, tripSummary, status, created_at
+
+  tripPlan: [
+    day
+      dayNumber, dayType
+      activities: [ { place, time, type, reason } ]
+      stops: [ { place, time, type } ]
+  ]
+```
 
 ---
 
@@ -52,60 +57,54 @@ The plan also treats maps and provider abstractions as major architecture pieces
 ```mermaid
 flowchart TD
     User --> Traventure
-    Traventure --> MegaDelegateAI
+    Traventure --> AgentCore
 
-    MegaDelegateAI --> ToolRuntime
-    MegaDelegateAI --> Memory
-    MegaDelegateAI --> LLM
-    MegaDelegateAI --> Channels
+    AgentCore --> ToolRegistry
+    AgentCore --> Memory
+    AgentCore --> LLM[Gemini 3.1 Flash-Lite]
 
-    Traventure --> TravelTools
-    TravelTools --> TravelProviders
+    Traventure --> TravelTools[Travel Tools]
+    TravelTools --> MongoDB[(MongoDB Atlas: trips)]
+    TravelTools --> TravelProviders[Future Travel Providers]
     TravelProviders --> Maps
     TravelProviders --> Weather
-    TravelProviders --> OtherTravelAPIs
 ```
 
 ---
 
 ## Tech Stack
 
-- Python
-- Streamlit
-- MongoDB
-- OpenAI-compatible APIs through OpenRouter
-- ElevenLabs
-- python-dotenv
+- **Python 3.14**
+- **Streamlit**
+- **MongoDB Atlas** (database: `traventureai`, collection: `trips`)
+- **LLM Provider:** Google AI Studio (`gemini-3.1-flash-lite` via OpenAI-compatible endpoint)
+- **python-dotenv**, **dnspython**, **openai**
 
 ---
 
 ## Local Setup
 
-1. Create and activate a Python environment.
-2. Install dependencies from [requirements.txt](requirements.txt).
-3. Add the required environment variables for OpenRouter, MongoDB, and ElevenLabs.
-4. Run the Streamlit app from the project root.
-
-Example environment variables:
-
-- `OPENROUTER_API_KEY`
-- `ELEVENLABS_API_KEY`
-- `ELEVENLABS_AGENT_ID`
-- `ELEVENLABS_PHONE_NUMBER_ID`
-- `MONGODB_USERNAME`
-- `MONGODB_PASSWORD`
-- `MONGODB_CLUSTER`
+1. Create and activate a Python virtual environment.
+2. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+3. Set up environment variables in `.env`:
+   ```env
+   GEMINI_API_KEY=your_gemini_api_key
+   MONGODB_USERNAME=your_mongodb_username
+   MONGODB_PASSWORD=your_mongodb_password
+   MONGODB_CLUSTER=your_mongodb_cluster_url
+   ```
+4. Run the Streamlit application:
+   ```bash
+   streamlit run app.py
+   ```
 
 ---
 
 ## Project Documents
 
-- [Traventure Project Plan](Traventure_Project_Plan.md)
-- [Project Analysis Report](PROJECT_ANALYSIS_REPORT.md)
-- [Context Handoff](CONTEXT_HANDOFF.md)
-
----
-
-## Notes
-
-The repository name and current implementation are still aligned with the earlier task/call automation prototype, while the project plan now defines the travel-assistant direction. The documentation in this repository now reflects that transition so future work can move toward the Traventure architecture without losing the current baseline.
+- [Context Handoff](file:///mnt/Data/1YUVRAJ/program/project/TraVentureAI/docs/CONTEXT_HANDOFF.md)
+- [Traventure Project Plan](file:///mnt/Data/1YUVRAJ/program/project/TraVentureAI/docs/Traventure_Project_Plan.md)
+- [Project Analysis Report](file:///mnt/Data/1YUVRAJ/program/project/TraVentureAI/docs/PROJECT_ANALYSIS_REPORT.md)

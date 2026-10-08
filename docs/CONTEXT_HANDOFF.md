@@ -86,27 +86,34 @@ trip
 
 ---
 
+### `get_itinerary` (Completed and Tested)
+- LLM-facing registered function in `registry`
+- Query: Queries `db['trips']` using case-insensitive regex for `destination` and optional `title`
+- Branching logic:
+  - `len == 0`: Returns clean "No trips found matching your request" message, prompting LLM to offer new trip creation
+  - `len == 1`: Formats metadata (title, destination, duration, budget, dates, description) and day-by-day plan (activities, stops) into plain structured text
+  - `len > 1`: Lists matching trips with title, duration, and dates, asking the user to clarify which trip they want to view
+- Channel-agnostic formatting: Pure structured plain text with zero markdown emojis or headers to avoid UI leakage into non-markdown channels (voice/WhatsApp)
+- **End-to-end test passed**: Tested against live MongoDB `McLeod Ganj` trip (full itinerary retrieved) and non-existent `Delhi` trip (graceful fallback prompt)
+
+---
+
 ## Next Session — Start Here
 
-### Immediate Task: Write `get_itinerary`
+### Immediate Task: Write `update_itinerary`
 
-**Parameters the LLM passes:**
-- `destination` — required. This is how users naturally identify their trip. Users will never have a `trip_id`.
-- `title` — optional. Used to disambiguate if the user has multiple trips to the same destination.
+**Goal:** Allow conversational modification of an existing trip itinerary in MongoDB (e.g. "Add a museum on day 2", "Change dinner on day 1 to cafe").
 
-**Logic:**
-- Query `db['trips']` by `destination` (case-insensitive)
-- If `title` also provided, narrow by title
-- Return the trip document's `tripPlan` formatted as readable text for the LLM to present to the user
+**Parameters:**
+- `destination` — required to locate the trip
+- `title` — optional for disambiguation
+- `day_number` — day of the trip to modify
+- `action` — add, remove, or replace activity/stop
+- `details` — activity/stop payload (place, time, type, reason)
 
-**Decision to make before writing:**
-What happens if the user has two trips to the same destination and no title is given?
-Options: return the most recent one, return all of them, or ask the user to clarify.
-Decide this before writing the function — it affects the query and return logic.
-
-**After `get_itinerary`:**
-- `update_itinerary` tool
-- Then maps/places integration
+**Then:**
+- Maps and Places integration (place search, recommendations)
+- Dedicated travel UI refactor for Streamlit
 
 ---
 
