@@ -4,3 +4,5 @@
 
 __pycache__/*
 pages/__pycache__/*
+graphify-out/.graphify_python
+graphify-out/cache/*
