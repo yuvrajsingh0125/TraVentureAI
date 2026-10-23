@@ -1,17 +1,23 @@
-# Graph Report - TraVentureAI  (2026-10-18)
+# Graph Report - TraVentureAI  (2026-10-24)
 
 ## Corpus Check
-- Corpus is ~49,854 words - fits in a single context window. You may not need a graph.
+- cluster-only mode — file stats not available
 
 ## Summary
-- 41 nodes · 67 edges · 8 communities (1 shown, 7 thin omitted)
-- Extraction: 91% EXTRACTED · 9% INFERRED · 0% AMBIGUOUS · INFERRED: 6 edges (avg confidence: 0.85)
-- Token cost: 8,626 input · 1,288 output
+- 42 nodes · 68 edges · 10 communities (0 shown, 10 thin omitted)
+- Extraction: 90% EXTRACTED · 10% INFERRED · 0% AMBIGUOUS · INFERRED: 7 edges (avg confidence: 0.85)
+- Token cost: 0 input · 0 output
+
+## Graph Freshness
+- Built from commit: `c94c9c59`
+- Run `git rev-parse HEAD` and compare to check if the graph is stale.
+- Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
-- Agent Loop & Travel Tools
-- Database Helper & CRUD
-- Streamlit UI & Navigation
+- DBHelper
+- ai_agent.py
+- app.py
+- save_tasks.py
 
 ## God Nodes (most connected - your core abstractions)
 1. `DBHelper` - 10 edges
@@ -34,23 +40,19 @@
 ## Import Cycles
 - None detected.
 
-## Communities (8 total, 7 thin omitted)
-
-### Community 0 - "Agent Loop & Travel Tools"
-Cohesion: 0.40
-Nodes (4): agentic_task(), generate_itinerary(), outer_trip(), page_tasks()
+## Communities (10 total, 10 thin omitted)
 
 ## Knowledge Gaps
-- **7 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **10 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `DBHelper` connect `Database Helper & CRUD` to `Telephony & DB Infrastructure`, `Streamlit UI & Navigation`?**
-  _High betweenness centrality (0.262) - this node is a cross-community bridge._
+- **Why does `DBHelper` connect `DBHelper` to `app.py`, `databases.py`?**
+  _High betweenness centrality (0.256) - this node is a cross-community bridge._
 - **Are the 2 inferred relationships involving `save_contacts()` (e.g. with `.save_many()` and `.select_collection()`) actually correct?**
   _`save_contacts()` has 2 INFERRED edges - model-reasoned connections that need verification._
-- **Why does `save_contacts()` connect `Database Helper & CRUD` to `Agent Loop & Travel Tools`, `Telephony & DB Infrastructure`?**
+- **Why does `save_contacts()` connect `DBHelper` to `ai_agent.py`, `databases.py`?**
   _High betweenness centrality (0.040) - this node is a cross-community bridge._
-- **Why does `page_tasks()` connect `Agent Loop & Travel Tools` to `Streamlit UI & Navigation`?**
-  _High betweenness centrality (0.016) - this node is a cross-community bridge._
+- **Why does `page_tasks()` connect `save_tasks.py` to `app.py`?**
+  _High betweenness centrality (0.015) - this node is a cross-community bridge._

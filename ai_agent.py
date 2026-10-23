@@ -78,7 +78,9 @@ def get_itinerary(arguments):
 
     elif len(trips) == 1:
         trip = trips[0]
+        trip_id_str = str(trip.get('_id'))
         lines = [
+            f"Trip ID: {trip_id_str}",
             f"Title: {trip.get('title', 'Trip to ' + str(trip.get('destination')))}",
             f"Destination: {trip.get('destination')}",
             f"Duration: {trip.get('duration')} days",
@@ -135,12 +137,81 @@ def get_itinerary(arguments):
     else:
         lines = [f"Found {len(trips)} trips matching your request. Please specify which one you would like to view:"]
         for i, trip in enumerate(trips, 1):
+            trip_id_str = str(trip.get('_id'))
             title = trip.get('title', 'Untitled Trip')
             dest = trip.get('destination', 'Unknown')
             duration = f"{trip.get('duration', 'N/A')} days"
             dates = f"{trip.get('start_date', 'N/A')} to {trip.get('end_date', 'N/A')}" if trip.get('start_date') else "Dates not set"
-            lines.append(f"{i}. {title} - {dest} ({duration}, {dates})")
+            lines.append(f"{i}. [ID: {trip_id_str}] {title} - {dest} ({duration}, {dates})")
         return "\n".join(lines)
+
+
+def update_itinerary(arguments=None, **kwargs):
+    from bson import ObjectId
+    trips = db['trips']
+
+    params = dict(arguments or {})
+    params.update(kwargs)
+
+    trip_id = params.get('trip_id')
+    operation = params.get('operation')
+    day_number = params.get('day_number')
+    array_target = params.get('array_target')
+    place = params.get('place')
+    activity_data = params.get('activity_data') or {}
+    field_name = params.get('field_name')
+    field_value = params.get('field_value')
+
+    try:
+        oid = ObjectId(trip_id)
+    except Exception as e:
+        return {"status": "error", "message": f"Invalid trip_id format: {trip_id}"}
+
+    if operation == "add":
+        path = f"tripPlan.{int(day_number) - 1}.{array_target}"
+        result = trips.update_one(
+            {"_id": oid},
+            {"$push": {path: activity_data}}
+        )
+
+    elif operation == "remove":
+        path = f"tripPlan.{int(day_number) - 1}.{array_target}"
+        result = trips.update_one(
+            {"_id": oid},
+            {"$pull": {path: {"place": place}}}
+        )
+
+    elif operation == "modify":
+        index = int(day_number) - 1
+        update_fields = {}
+        for key, value in activity_data.items():
+            update_fields[f"tripPlan.{index}.{array_target}.$[elem].{key}"] = value
+
+        result = trips.update_one(
+            {"_id": oid},
+            {"$set": update_fields},
+            array_filters=[{"elem.place": place}]
+        )
+
+    elif operation == "update_field":
+        if field_name == "duration":
+            try:
+                field_value = int(field_value)
+            except (ValueError, TypeError):
+                pass
+
+        result = trips.update_one(
+            {"_id": oid},
+            {"$set": {field_name: field_value}}
+        )
+
+    else:
+        return {"status": "error", "message": f"Unknown operation: {operation}"}
+
+    if result.modified_count == 0:
+        return {"status": "error", "message": "No document was updated. Check trip_id, day_number, and place."}
+
+    return {"status": "success", "operation": operation}
 
 
 # 2. Define a list of callable tools for the model
@@ -206,6 +277,75 @@ registry = {
                         }
                     },
                     'required': ['destination'],
+                }
+            }
+        }
+    },
+    'update_itinerary': {
+        'function': update_itinerary,
+        'schema': {
+            'type': "function",
+            'function': {
+                'name': "update_itinerary",
+                'description': "Update an existing trip itinerary in MongoDB: add/remove/modify activities or stops for a specific day, or update top-level trip fields (budget, title, duration, etc.).",
+                'parameters': {
+                    'type': 'object',
+                    'properties': {
+                        'trip_id': {
+                            'type': 'string',
+                            'description': 'The MongoDB _id of the trip (as a 24-character hexadecimal string).'
+                        },
+                        'operation': {
+                            'type': 'string',
+                            'enum': ['add', 'remove', 'modify', 'update_field'],
+                            'description': 'The operation to perform: "add", "remove", or "modify" for daily activities/stops, or "update_field" for top-level fields.'
+                        },
+                        'day_number': {
+                            'type': 'integer',
+                            'description': '1-based day number to modify (e.g., 1 for Day 1, 2 for Day 2). Required for "add", "remove", and "modify".'
+                        },
+                        'array_target': {
+                            'type': 'string',
+                            'enum': ['activities', 'stops'],
+                            'description': 'Target list within the day: "activities" or "stops". Required for "add", "remove", and "modify".'
+                        },
+                        'place': {
+                            'type': 'string',
+                            'description': 'The place name identifying which activity or stop to remove or modify. Required for "remove" and "modify".'
+                        },
+                        'activity_data': {
+                            'type': 'object',
+                            'description': 'Structured details of the activity or stop to add or modify.',
+                            'properties': {
+                                'place': {
+                                    'type': 'string',
+                                    'description': 'Name of the place or activity.'
+                                },
+                                'time': {
+                                    'type': 'string',
+                                    'description': 'Scheduled time or time slot (e.g., "09:00 AM", "Afternoon").'
+                                },
+                                'type': {
+                                    'type': 'string',
+                                    'description': 'Category or experience type (e.g., "sightseeing", "meal", "adventure").'
+                                },
+                                'reason': {
+                                    'type': 'string',
+                                    'description': 'Brief reason or tip for visiting.'
+                                }
+                            },
+                            'required': []
+                        },
+                        'field_name': {
+                            'type': 'string',
+                            'description': 'Top-level trip field name (e.g., "budget", "title", "duration", "description"). Required for "update_field".'
+                        },
+                        'field_value': {
+                            'type': ['string', 'integer', 'number'],
+                            'description': 'New value for the top-level field. Required for "update_field".'
+                        }
+                    },
+                    'required': ['trip_id', 'operation']
                 }
             }
         }

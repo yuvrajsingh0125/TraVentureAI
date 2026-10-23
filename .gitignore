@@ -5,4 +5,7 @@
 __pycache__/*
 pages/__pycache__/*
 graphify-out/.graphify_python
+graphify-out/.cloud-cta-shown
+graphify-out/.graphify_analysis.json
+graphify-out/.graphify_labels.json*
 graphify-out/cache/*

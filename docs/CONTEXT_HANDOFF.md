@@ -91,29 +91,44 @@ trip
 - Query: Queries `db['trips']` using case-insensitive regex for `destination` and optional `title`
 - Branching logic:
   - `len == 0`: Returns clean "No trips found matching your request" message, prompting LLM to offer new trip creation
-  - `len == 1`: Formats metadata (title, destination, duration, budget, dates, description) and day-by-day plan (activities, stops) into plain structured text
-  - `len > 1`: Lists matching trips with title, duration, and dates, asking the user to clarify which trip they want to view
+  - `len == 1`: Formats metadata (Trip ID, title, destination, duration, budget, dates, description) and day-by-day plan (activities, stops) into plain structured text
+  - `len > 1`: Lists matching trips with Trip ID, title, duration, and dates, asking the user to clarify which trip they want to view
 - Channel-agnostic formatting: Pure structured plain text with zero markdown emojis or headers to avoid UI leakage into non-markdown channels (voice/WhatsApp)
+- **Downstream compatibility fix**: Explicitly serializes `_id` as a string (`Trip ID: <str(id)>`) so downstream tools like `update_itinerary` receive a valid hexadecimal ID string.
 - **End-to-end test passed**: Tested against live MongoDB `McLeod Ganj` trip (full itinerary retrieved) and non-existent `Delhi` trip (graceful fallback prompt)
+
+---
+
+### `update_itinerary` (Completed)
+- LLM-facing registered function in `registry`
+- Supported operations:
+  - `add`: Appends an item to `tripPlan.<index>.<activities|stops>` using `$push`
+  - `remove`: Pulls an item matching `{"place": place}` from target day using `$pull`
+  - `modify`: Dynamically sets fields on matching activity using MongoDB positional placeholder `$set` and `array_filters=[{"elem.place": place}]`
+  - `update_field`: Directly updates top-level trip document fields (e.g., `budget`, `title`, `duration`) with automatic integer coercion for `duration`
+- Key design points:
+  - `trip_id` converted safely to `bson.ObjectId` with try/except validation
+  - `day_number - 1` converts 1-based human day numbers to 0-based list indices
+  - Checks `modified_count == 0` to return actionable errors if ID or place name wasn't found
+  - Function signature accepts both `arguments` dictionary (standard agentic dispatch) and keyword args
+- Full JSON schema registered in `registry['update_itinerary']` with `array_target` enum and nested optional `activity_data` schema.
 
 ---
 
 ## Next Session — Start Here
 
-### Immediate Task: Write `update_itinerary`
+### Immediate Task: System Prompt & Fetch-Before-Update Flow
 
-**Goal:** Allow conversational modification of an existing trip itinerary in MongoDB (e.g. "Add a museum on day 2", "Change dinner on day 1 to cafe").
+**Goal:** Ground the conversational agent with an explicit system prompt in `pages/save_tasks.py` and `ai_agent.py` instructing it on tool usage and enforcing the Read-Before-Write protocol.
 
-**Parameters:**
-- `destination` — required to locate the trip
-- `title` — optional for disambiguation
-- `day_number` — day of the trip to modify
-- `action` — add, remove, or replace activity/stop
-- `details` — activity/stop payload (place, time, type, reason)
+**Core Rules to Add to System Prompt:**
+1. **Fetch-Before-Update**: Never guess a `trip_id` or `place` name. When a user requests changes to an itinerary, always call `get_itinerary` first to fetch the trip ID and verify the exact activity names before calling `update_itinerary`.
+2. **Exact Matching**: Use the exact place name returned by `get_itinerary` for `place` parameter in `modify` and `remove`.
+3. **Trip Creation**: Call `outer_trip` when the user confirms creation of a new trip with destination and duration.
 
 **Then:**
-- Maps and Places integration (place search, recommendations)
-- Dedicated travel UI refactor for Streamlit
+- Streamlit UI refactor (`pages/save_tasks.py` → dedicated travel itinerary view / planner).
+- Maps and Places integration (place search, recommendations).
 
 ---
 
