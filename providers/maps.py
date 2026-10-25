@@ -227,3 +227,4 @@ def compute_route(origin, destination, mode="DRIVE"):
 
     except requests.RequestException as e:
         return {"error": f"Request failed: {str(e)}"}
+

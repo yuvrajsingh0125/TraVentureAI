@@ -67,7 +67,7 @@ def get_itinerary(arguments):
     for key, value in arguments.items():
         if value is not None and value != "":
             if isinstance(value, str):
-                query[key] = {"$regex": f"^{value}$", "$options": "i"}
+                query[key] = {"$regex": f"{value}", "$options": "i"}
             else:
                 query[key] = value
 
@@ -651,7 +651,7 @@ def agentic_task(input_list):
     # to pass data to the LLM and initialize the calling
     response = openai_client.chat.completions.create(
         # model = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        model = "gemini-3.1-flash-lite",
+        model = "gemini-3.5-flash-lite",
         messages=input_list,
         tools = tools
     )

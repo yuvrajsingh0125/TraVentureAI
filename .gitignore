@@ -2,8 +2,11 @@
 .env
 .linuxenv/
 
-__pycache__/*
+__pycache__/
+*.py[cod]
+*$py.class
 pages/__pycache__/*
+providers/__pycache__/*
 graphify-out/.graphify_python
 graphify-out/.cloud-cta-shown
 graphify-out/.graphify_analysis.json
