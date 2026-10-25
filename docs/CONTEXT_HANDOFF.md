@@ -127,6 +127,24 @@ trip
 
 ---
 
+### Maps & Places Provider Abstraction & Tools (Completed and Tested)
+- **Provider Abstraction (`providers/maps.py`):**
+  - All direct HTTP communication with Google Maps Platform is encapsulated in `providers/maps.py`.
+  - Uses modern **Google Places API (New)** and **Google Routes API (New)** with `POST` requests and `X-Goog-FieldMask` to limit billed fields.
+  - `search_places(query, place_type=None, location=None, max_results=5)`: Wraps Text Search with optional category filter and location bias.
+  - `search_nearby(latitude, longitude, place_type=None, radius=1500, max_results=5)`: Wraps Nearby Search around coordinates.
+  - `compute_route(origin, destination, mode="DRIVE")`: Wraps Routes API for distance, duration, and route summaries.
+  - Normalizes responses into clean Python dicts with human-friendly price tiers (`$`, `$$`, `$$$`).
+- **5 Registered Travel Tools in `ai_agent.py`:**
+  - `find_places`: General tourist attractions, sights, landmarks.
+  - `find_hotels`: Destination hotel search with real ratings, reviews, and booking/map links.
+  - `find_restaurants`: Dining options with optional cuisine filters.
+  - `find_nearby`: Coordinate-based nearby search.
+  - `get_directions`: Route distance, transit duration, and road summaries.
+- **End-to-End Test Passed:** Verified live lookups against Manali hotels, Hadimba Temple, and Solang Valley route calculations.
+
+---
+
 ## Next Session — Start Here
 
 ### Immediate Task: Streamlit UI Refactor
@@ -135,9 +153,6 @@ trip
 - Rename/refactor `pages/save_tasks.py` into a trip planner / chat page (`pages/trip_planner.py` or similar).
 - Update navigation in `app.py`.
 - Improve conversation display and itinerary visualization.
-
-**Then:**
-- External Travel Integrations: Maps & Places provider abstraction.
 
 ---
 

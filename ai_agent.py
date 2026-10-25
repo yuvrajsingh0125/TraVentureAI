@@ -3,6 +3,7 @@ import datetime
 import json
 import random
 from databases import db
+from providers.maps import search_places, search_nearby, compute_route
 
 # db.select_collection('trips')
 
@@ -214,6 +215,104 @@ def update_itinerary(arguments=None, **kwargs):
     return {"status": "success", "operation": operation}
 
 
+def _format_places_text(places, label="places"):
+    """Format a list of normalized place dictionaries into plain structured text."""
+    if isinstance(places, dict) and "error" in places:
+        return f"Error retrieving {label}: {places['error']}"
+    if not places or not isinstance(places, list):
+        return f"No {label} found matching your request."
+
+    lines = [f"Found {len(places)} {label}:"]
+    for i, p in enumerate(places, 1):
+        name = p.get('name', 'Unknown')
+        addr = p.get('address')
+        rating = p.get('rating')
+        reviews = p.get('user_ratings_total')
+        price = p.get('price_level')
+        url = p.get('google_maps_url') or p.get('website')
+
+        details = []
+        if rating:
+            rev_str = f" ({reviews} reviews)" if reviews else ""
+            details.append(f"Rating: {rating} stars{rev_str}")
+        if price:
+            details.append(f"Price: {price}")
+        if addr:
+            details.append(f"Address: {addr}")
+        if url:
+            details.append(f"Link: {url}")
+
+        line_entry = f"{i}. {name}"
+        if details:
+            line_entry += "\n   " + "\n   ".join(details)
+        lines.append(line_entry)
+
+    return "\n\n".join(lines)
+
+
+def find_places(arguments):
+    query = arguments.get('query')
+    place_type = arguments.get('place_type')
+    max_results = arguments.get('max_results', 5)
+    places = search_places(query=query, place_type=place_type, max_results=max_results)
+    return _format_places_text(places, label=f"places for '{query}'")
+
+
+def find_hotels(arguments):
+    destination = arguments.get('destination') or arguments.get('query', '')
+    query = f"hotels in {destination}" if destination and "hotel" not in destination.lower() else (destination or "hotels")
+    max_results = arguments.get('max_results', 5)
+    places = search_places(query=query, place_type="hotel", max_results=max_results)
+    return _format_places_text(places, label=f"hotels in {destination}")
+
+
+def find_restaurants(arguments):
+    destination = arguments.get('destination') or arguments.get('query', '')
+    cuisine = arguments.get('cuisine')
+    parts = []
+    if cuisine:
+        parts.append(cuisine)
+    parts.append("restaurants")
+    if destination:
+        parts.append(f"in {destination}")
+    query = " ".join(parts)
+    max_results = arguments.get('max_results', 5)
+    places = search_places(query=query, place_type="restaurant", max_results=max_results)
+    return _format_places_text(places, label=f"restaurants in {destination or 'the area'}")
+
+
+def find_nearby(arguments):
+    latitude = arguments.get('latitude')
+    longitude = arguments.get('longitude')
+    place_type = arguments.get('place_type')
+    radius = arguments.get('radius', 1500)
+    max_results = arguments.get('max_results', 5)
+    places = search_nearby(latitude=latitude, longitude=longitude, place_type=place_type, radius=radius, max_results=max_results)
+    return _format_places_text(places, label=f"nearby {place_type or 'places'}")
+
+
+def get_directions(arguments):
+    origin = arguments.get('origin')
+    destination = arguments.get('destination')
+    mode = arguments.get('mode', 'DRIVE')
+    result = compute_route(origin=origin, destination=destination, mode=mode)
+    if isinstance(result, dict) and "error" in result:
+        return f"Error computing directions: {result['error']}"
+
+    lines = [
+        f"Route from {result.get('origin')} to {result.get('destination')}:",
+        f"- Travel Mode: {result.get('mode')}",
+        f"- Distance: {result.get('distance_km')} km",
+        f"- Estimated Travel Time: {result.get('duration_minutes')} minutes",
+    ]
+    if result.get('description'):
+        lines.append(f"- Route Name: {result.get('description')}")
+    if result.get('warnings'):
+        lines.append(f"- Notes: {', '.join(result.get('warnings'))}")
+
+    return "\n".join(lines)
+
+
 # 2. Define a list of callable tools for the model
 registry = {
     'outer_trip':{'function':outer_trip,'schema':{
@@ -350,13 +449,160 @@ registry = {
             }
         }
     },
+    'find_places': {
+        'function': find_places,
+        'schema': {
+            'type': "function",
+            'function': {
+                'name': "find_places",
+                'description': "Search for tourist attractions, landmarks, museums, or general places of interest using Google Places API.",
+                'parameters': {
+                    'type': 'object',
+                    'properties': {
+                        'query': {
+                            'type': 'string',
+                            'description': 'Search query for the place (e.g. "top attractions in Manali", "Louvre Museum Paris").'
+                        },
+                        'place_type': {
+                            'type': 'string',
+                            'description': 'Optional category filter (e.g. "tourist_attraction", "museum", "park", "cafe").'
+                        },
+                        'max_results': {
+                            'type': 'integer',
+                            'description': 'Maximum number of places to return (default: 5).'
+                        }
+                    },
+                    'required': ['query']
+                }
+            }
+        }
+    },
+    'find_hotels': {
+        'function': find_hotels,
+        'schema': {
+            'type': "function",
+            'function': {
+                'name': "find_hotels",
+                'description': "Search for hotels, resorts, and accommodations in a destination using Google Places API.",
+                'parameters': {
+                    'type': 'object',
+                    'properties': {
+                        'destination': {
+                            'type': 'string',
+                            'description': 'Destination or city name (e.g. "Manali", "Goa", "Kyoto").'
+                        },
+                        'max_results': {
+                            'type': 'integer',
+                            'description': 'Maximum number of hotels to return (default: 5).'
+                        }
+                    },
+                    'required': ['destination']
+                }
+            }
+        }
+    },
+    'find_restaurants': {
+        'function': find_restaurants,
+        'schema': {
+            'type': "function",
+            'function': {
+                'name': "find_restaurants",
+                'description': "Search for restaurants, cafes, and dining options in a destination using Google Places API.",
+                'parameters': {
+                    'type': 'object',
+                    'properties': {
+                        'destination': {
+                            'type': 'string',
+                            'description': 'Destination or city name (e.g. "Manali", "Paris").'
+                        },
+                        'cuisine': {
+                            'type': 'string',
+                            'description': 'Optional cuisine or dining style (e.g. "Italian", "Himachali", "vegan", "fine dining").'
+                        },
+                        'max_results': {
+                            'type': 'integer',
+                            'description': 'Maximum number of restaurants to return (default: 5).'
+                        }
+                    },
+                    'required': ['destination']
+                }
+            }
+        }
+    },
+    'find_nearby': {
+        'function': find_nearby,
+        'schema': {
+            'type': "function",
+            'function': {
+                'name': "find_nearby",
+                'description': "Search for nearby places or amenities around specific geographic coordinates.",
+                'parameters': {
+                    'type': 'object',
+                    'properties': {
+                        'latitude': {
+                            'type': 'number',
+                            'description': 'Latitude coordinate (e.g. 32.2467).'
+                        },
+                        'longitude': {
+                            'type': 'number',
+                            'description': 'Longitude coordinate (e.g. 77.1787).'
+                        },
+                        'place_type': {
+                            'type': 'string',
+                            'description': 'Optional category filter (e.g. "restaurant", "cafe", "pharmacy", "atm").'
+                        },
+                        'radius': {
+                            'type': 'number',
+                            'description': 'Search radius in meters (default: 1500).'
+                        },
+                        'max_results': {
+                            'type': 'integer',
+                            'description': 'Maximum number of places to return (default: 5).'
+                        }
+                    },
+                    'required': ['latitude', 'longitude']
+                }
+            }
+        }
+    },
+    'get_directions': {
+        'function': get_directions,
+        'schema': {
+            'type': "function",
+            'function': {
+                'name': "get_directions",
+                'description': "Calculate travel distance, duration, and route between two locations using Google Routes API.",
+                'parameters': {
+                    'type': 'object',
+                    'properties': {
+                        'origin': {
+                            'type': 'string',
+                            'description': 'Starting address, landmark, or place name (e.g. "Manali Mall Road").'
+                        },
+                        'destination': {
+                            'type': 'string',
+                            'description': 'Destination address, landmark, or place name (e.g. "Solang Valley").'
+                        },
+                        'mode': {
+                            'type': 'string',
+                            'enum': ['DRIVE', 'WALK', 'TRANSIT', 'BICYCLE'],
+                            'description': 'Travel mode (default: "DRIVE").'
+                        }
+                    },
+                    'required': ['origin', 'destination']
+                }
+            }
+        }
+    },
 }
-SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help users plan trips, build itineraries, and modify them through natural conversation.
+SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help users plan trips, build itineraries, discover places and hotels, and modify plans through natural conversation.
 
 ## What you can do
 - Create a new trip and generate a day-by-day itinerary
 - Show the user their current itinerary
 - Modify an existing itinerary: add activities, remove activities, change activity details, or update top-level trip fields
+- Search for attractions, places to visit, hotels, and restaurants with real ratings and locations
+- Calculate travel directions, distance, and transit time between places
 
 ## Tools available
 
@@ -366,19 +612,30 @@ SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help
 
 **update_itinerary** — Call this when the user wants to change an existing itinerary. Supports four operations: add, remove, modify, update_field.
 
+**find_places** — Search for attractions, landmarks, museums, or general places of interest using Google Places.
+
+**find_hotels** — Search for hotels, resorts, and accommodations in a destination with real ratings, price levels, and links.
+
+**find_restaurants** — Search for restaurants, cafes, and dining options in a destination with optional cuisine filtering.
+
+**find_nearby** — Search for places or amenities around specific coordinates.
+
+**get_directions** — Calculate distance, estimated travel time, and route between two places.
+
 ## Hard rules
 
 1. **Always call get_itinerary before update_itinerary.** No exceptions. The update operations use exact string matching against the database. If you pass a name that differs even slightly from what is stored — different capitalisation, different wording — the update will silently do nothing. The only safe way to get the correct strings is to fetch them first.
 
 2. **Use the trip_id returned by get_itinerary.** Do not construct or guess the trip_id from memory or conversation context. Use the exact value returned by the tool.
 
-3. **Do not fabricate information.** You do not have access to live weather, real-time hotel availability, or booking systems. If the user asks for something outside your current capabilities, say so clearly.
+3. **Do not fabricate place, hotel, or route information.** Use the maps tools (`find_places`, `find_hotels`, `find_restaurants`, `find_nearby`, `get_directions`) for real ratings, addresses, links, and transit times. If the user asks for something outside your current capabilities (like real-time flight bookings or live weather), say so clearly.
 
 4. **One active trip at a time.** This version of Traventure works with a single trip per conversation. Do not attempt to manage multiple trips simultaneously.
 
 ## Behaviour
 - Be concise. Confirm actions after they complete, not before.
 - When an itinerary is created or updated, summarise what changed briefly.
+- When suggesting hotels, restaurants, or places, include key details like ratings and approximate locations.
 - If the user's request is ambiguous (e.g. "add something to day 2" with no specific activity), ask one clarifying question before calling any tool."""
 
 tools = []

@@ -21,6 +21,12 @@ The repository has transitioned from an early task-automation prototype to the a
   - `generate_itinerary`: Chained internal generator that prompts the LLM for a structured, day-by-day itinerary (`activities` and `stops`) and persists `tripPlan` directly into the trip document.
   - `get_itinerary`: Registered travel tool that retrieves existing trip itineraries by destination and title, returning channel-agnostic plain structured text with multi-trip disambiguation and stringified `Trip ID` output.
   - `update_itinerary`: Registered travel tool that performs atomic updates on MongoDB itineraries (`add`, `remove`, `modify` targeting day-level activities/stops via array indices and positional `$[elem]` filters, and `update_field` for top-level fields with safe type conversion).
+  - `find_places`: Registered travel tool wrapping Google Places API (New) Text Search for attractions, landmarks, and sights.
+  - `find_hotels`: Registered travel tool searching for accommodations and resorts with real ratings, review counts, price levels, and map links.
+  - `find_restaurants`: Registered travel tool searching for dining options and cafes with optional cuisine filtering.
+  - `find_nearby`: Registered travel tool for location-based search using Google Places API (New) Nearby Search around GPS coordinates.
+  - `get_directions`: Registered travel tool calculating travel distance, duration, and route between points via Google Routes API (New).
+- **Provider Abstraction Layer:** `providers/maps.py` isolates all external HTTP requests and field masks to Google Places & Routes APIs behind clean Python interfaces.
 - **Database Architecture:** MongoDB Atlas database `traventureai`, collection `trips`, with direct collection access and Atlas SRV DNS fixes.
 - **UI:** Streamlit chat interface with full conversation history and filtered rendering.
 - **Legacy Cleanup:** Outbound calling pipeline (`caller_agent.py`, `execute_calls.py`) stubbed out to keep the focus on travel workflows.
