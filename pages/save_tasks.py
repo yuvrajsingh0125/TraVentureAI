@@ -3,7 +3,7 @@ import json
 import datetime
 import random
 import time
-from ai_agent import agentic_task
+from ai_agent import agentic_task, SYSTEM_PROMPT
 
 def page_tasks():# function so that when we import it doesn't automatically runs
     st.set_page_config(page_title='Agentic - Save Tasks')
@@ -11,7 +11,9 @@ def page_tasks():# function so that when we import it doesn't automatically runs
 
 
     if 'messages' not in st.session_state:
-        st.session_state.messages = []
+        st.session_state.messages = [
+            {'role': 'system', 'content': SYSTEM_PROMPT}
+        ]
 
     for message in st.session_state.messages:
         if message.get('role') in ['user', 'assistant'] and message.get('content'):

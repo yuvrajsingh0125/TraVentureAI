@@ -115,20 +115,29 @@ trip
 
 ---
 
+### System Prompt & Fetch-Before-Update Flow (Completed)
+- Embedded `SYSTEM_PROMPT` defining Traventure persona, tool capabilities, behavior, and hard rules:
+  - Enforces mandatory Read-Before-Write (`get_itinerary` before `update_itinerary`) for exact string matching.
+  - Requires using exact `trip_id` returned by `get_itinerary`.
+  - Disallows hallucinating external data (weather, live bookings).
+  - Enforces one active trip per conversation.
+  - Requires clarifying questions for ambiguous requests.
+- Integrated into `pages/save_tasks.py` (`st.session_state.messages` initialized with system message; UI ignores system role when rendering).
+- Integrated into `ai_agent.py` (`agentic_task` ensures `messages[0]` is the system prompt if missing).
+
+---
+
 ## Next Session — Start Here
 
-### Immediate Task: System Prompt & Fetch-Before-Update Flow
+### Immediate Task: Streamlit UI Refactor
 
-**Goal:** Ground the conversational agent with an explicit system prompt in `pages/save_tasks.py` and `ai_agent.py` instructing it on tool usage and enforcing the Read-Before-Write protocol.
-
-**Core Rules to Add to System Prompt:**
-1. **Fetch-Before-Update**: Never guess a `trip_id` or `place` name. When a user requests changes to an itinerary, always call `get_itinerary` first to fetch the trip ID and verify the exact activity names before calling `update_itinerary`.
-2. **Exact Matching**: Use the exact place name returned by `get_itinerary` for `place` parameter in `modify` and `remove`.
-3. **Trip Creation**: Call `outer_trip` when the user confirms creation of a new trip with destination and duration.
+**Goal:** Transition legacy task-automation UI into a dedicated Traventure travel interface.
+- Rename/refactor `pages/save_tasks.py` into a trip planner / chat page (`pages/trip_planner.py` or similar).
+- Update navigation in `app.py`.
+- Improve conversation display and itinerary visualization.
 
 **Then:**
-- Streamlit UI refactor (`pages/save_tasks.py` → dedicated travel itinerary view / planner).
-- Maps and Places integration (place search, recommendations).
+- External Travel Integrations: Maps & Places provider abstraction.
 
 ---
 

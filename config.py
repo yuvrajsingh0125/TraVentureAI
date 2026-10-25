@@ -35,3 +35,5 @@ openai_client = OpenAI(api_key=GEMINI_API_KEY, base_url="https://generativelangu
 
 #initialize elevenlabs client
 elevenlabs_client = ElevenLabs(api_key=ELEVENLABS_API_KEY)
+
+maps_demo_key = os.getenv('MAPS_DEMO')
