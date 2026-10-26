@@ -12,7 +12,7 @@
       "_callable": true,
       "_callable_class": true,
       "_origin": "ast",
-      "community": 2,
+      "community": 3,
       "community_name": "DBHelper",
       "file_type": "code",
       "norm_label": "dbhelper",
@@ -20,52 +20,16 @@
       "source_location": "L18"
     },
     {
-      "id": "ai_agent_find_hotels",
-      "label": "find_hotels()",
+      "id": "ai_agent_agentic_task",
+      "label": "agentic_task()",
       "_callable": true,
       "_origin": "ast",
       "community": 0,
       "community_name": "ai_agent.py",
       "file_type": "code",
-      "norm_label": "find_hotels()",
+      "norm_label": "agentic_task()",
       "source_file": "ai_agent.py",
-      "source_location": "L261"
-    },
-    {
-      "id": "ai_agent_find_places",
-      "label": "find_places()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 0,
-      "community_name": "ai_agent.py",
-      "file_type": "code",
-      "norm_label": "find_places()",
-      "source_file": "ai_agent.py",
-      "source_location": "L253"
-    },
-    {
-      "id": "ai_agent_find_restaurants",
-      "label": "find_restaurants()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 0,
-      "community_name": "ai_agent.py",
-      "file_type": "code",
-      "norm_label": "find_restaurants()",
-      "source_file": "ai_agent.py",
-      "source_location": "L269"
-    },
-    {
-      "id": "ai_agent_format_places_text",
-      "label": "_format_places_text()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 0,
-      "community_name": "ai_agent.py",
-      "file_type": "code",
-      "norm_label": "_format_places_text()",
-      "source_file": "ai_agent.py",
-      "source_location": "L218"
+      "source_location": "L688"
     },
     {
       "id": "ai_agent_generate_itinerary",
@@ -77,7 +41,7 @@
       "file_type": "code",
       "norm_label": "generate_itinerary()",
       "source_file": "ai_agent.py",
-      "source_location": "L24"
+      "source_location": "L30"
     },
     {
       "id": "ai_agent_get_itinerary",
@@ -89,7 +53,7 @@
       "file_type": "code",
       "norm_label": "get_itinerary()",
       "source_file": "ai_agent.py",
-      "source_location": "L65"
+      "source_location": "L99"
     },
     {
       "id": "ai_agent_outer_trip",
@@ -101,7 +65,7 @@
       "file_type": "code",
       "norm_label": "outer_trip()",
       "source_file": "ai_agent.py",
-      "source_location": "L11"
+      "source_location": "L13"
     },
     {
       "id": "ai_agent_update_itinerary",
@@ -113,242 +77,26 @@
       "file_type": "code",
       "norm_label": "update_itinerary()",
       "source_file": "ai_agent.py",
-      "source_location": "L150"
-    },
-    {
-      "id": "providers_maps_search_places",
-      "label": "search_places()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 0,
-      "community_name": "ai_agent.py",
-      "file_type": "code",
-      "norm_label": "search_places()",
-      "source_file": "providers/maps.py",
-      "source_location": "L56"
-    },
-    {
-      "id": "ai_agent_agentic_task",
-      "label": "agentic_task()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 1,
-      "community_name": "app.py",
-      "file_type": "code",
-      "norm_label": "agentic_task()",
-      "source_file": "ai_agent.py",
-      "source_location": "L646"
-    },
-    {
-      "id": "app_main",
-      "label": "main()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 1,
-      "community_name": "app.py",
-      "file_type": "code",
-      "norm_label": "main()",
-      "source_file": "app.py",
-      "source_location": "L8"
-    },
-    {
-      "id": "pages_dashboard_page_dashboard",
-      "label": "page_dashboard()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 1,
-      "community_name": "app.py",
-      "file_type": "code",
-      "norm_label": "page_dashboard()",
-      "source_file": "pages/dashboard.py",
-      "source_location": "L3"
+      "source_location": "L184"
     },
     {
       "id": "pages_save_tasks_page_tasks",
       "label": "page_tasks()",
       "_callable": true,
       "_origin": "ast",
-      "community": 1,
-      "community_name": "app.py",
+      "community": 0,
+      "community_name": "ai_agent.py",
       "file_type": "code",
       "norm_label": "page_tasks()",
       "source_file": "pages/save_tasks.py",
       "source_location": "L8"
     },
     {
-      "id": "databases_dbhelper_delete",
-      "label": ".delete()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 2,
-      "community_name": "DBHelper",
-      "file_type": "code",
-      "norm_label": ".delete()",
-      "source_file": "databases.py",
-      "source_location": "L59"
-    },
-    {
-      "id": "databases_dbhelper_init",
-      "label": ".__init__()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 2,
-      "community_name": "DBHelper",
-      "file_type": "code",
-      "norm_label": ".__init__()",
-      "source_file": "databases.py",
-      "source_location": "L20"
-    },
-    {
-      "id": "databases_dbhelper_retrieve",
-      "label": ".retrieve()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 2,
-      "community_name": "DBHelper",
-      "file_type": "code",
-      "norm_label": ".retrieve()",
-      "source_file": "databases.py",
-      "source_location": "L38"
-    },
-    {
-      "id": "databases_dbhelper_save",
-      "label": ".save()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 2,
-      "community_name": "DBHelper",
-      "file_type": "code",
-      "norm_label": ".save()",
-      "source_file": "databases.py",
-      "source_location": "L30"
-    },
-    {
-      "id": "databases_dbhelper_save_many",
-      "label": ".save_many()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 2,
-      "community_name": "DBHelper",
-      "file_type": "code",
-      "norm_label": ".save_many()",
-      "source_file": "databases.py",
-      "source_location": "L34"
-    },
-    {
-      "id": "databases_dbhelper_select_collection",
-      "label": ".select_collection()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 2,
-      "community_name": "DBHelper",
-      "file_type": "code",
-      "norm_label": ".select_collection()",
-      "source_file": "databases.py",
-      "source_location": "L26"
-    },
-    {
-      "id": "databases_dbhelper_update",
-      "label": ".update()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 2,
-      "community_name": "DBHelper",
-      "file_type": "code",
-      "norm_label": ".update()",
-      "source_file": "databases.py",
-      "source_location": "L48"
-    },
-    {
-      "id": "databases_save_contacts",
-      "label": "save_contacts()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 2,
-      "community_name": "DBHelper",
-      "file_type": "code",
-      "norm_label": "save_contacts()",
-      "source_file": "databases.py",
-      "source_location": "L69"
-    },
-    {
-      "id": "ai_agent_find_nearby",
-      "label": "find_nearby()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 3,
-      "community_name": "maps.py",
-      "file_type": "code",
-      "norm_label": "find_nearby()",
-      "source_file": "ai_agent.py",
-      "source_location": "L284"
-    },
-    {
-      "id": "ai_agent_get_directions",
-      "label": "get_directions()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 3,
-      "community_name": "maps.py",
-      "file_type": "code",
-      "norm_label": "get_directions()",
-      "source_file": "ai_agent.py",
-      "source_location": "L294"
-    },
-    {
-      "id": "providers_maps_compute_route",
-      "label": "compute_route()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 3,
-      "community_name": "maps.py",
-      "file_type": "code",
-      "norm_label": "compute_route()",
-      "source_file": "providers/maps.py",
-      "source_location": "L157"
-    },
-    {
-      "id": "providers_maps_compute_route_format_waypoint",
-      "label": "_format_waypoint()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 3,
-      "community_name": "maps.py",
-      "file_type": "code",
-      "norm_label": "_format_waypoint()",
-      "source_file": "providers/maps.py",
-      "source_location": "L175"
-    },
-    {
-      "id": "providers_maps_normalize_place",
-      "label": "_normalize_place()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 3,
-      "community_name": "maps.py",
-      "file_type": "code",
-      "norm_label": "_normalize_place()",
-      "source_file": "providers/maps.py",
-      "source_location": "L32"
-    },
-    {
-      "id": "providers_maps_search_nearby",
-      "label": "search_nearby()",
-      "_callable": true,
-      "_origin": "ast",
-      "community": 3,
-      "community_name": "maps.py",
-      "file_type": "code",
-      "norm_label": "search_nearby()",
-      "source_file": "providers/maps.py",
-      "source_location": "L108"
-    },
-    {
       "id": "caller_agent_execute_pending_calls",
       "label": "execute_pending_calls()",
       "_callable": true,
       "_origin": "ast",
-      "community": 4,
+      "community": 1,
       "community_name": "config.py",
       "file_type": "code",
       "norm_label": "execute_pending_calls()",
@@ -360,12 +108,264 @@
       "label": "fetch_conversation_status()",
       "_callable": true,
       "_origin": "ast",
-      "community": 4,
+      "community": 1,
       "community_name": "config.py",
       "file_type": "code",
       "norm_label": "fetch_conversation_status()",
       "source_file": "caller_agent.py",
       "source_location": "L48"
+    },
+    {
+      "id": "ai_agent_get_directions",
+      "label": "get_directions()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 2,
+      "community_name": "maps.py",
+      "file_type": "code",
+      "norm_label": "get_directions()",
+      "source_file": "ai_agent.py",
+      "source_location": "L328"
+    },
+    {
+      "id": "providers_maps_compute_route",
+      "label": "compute_route()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 2,
+      "community_name": "maps.py",
+      "file_type": "code",
+      "norm_label": "compute_route()",
+      "source_file": "providers/maps.py",
+      "source_location": "L157"
+    },
+    {
+      "id": "providers_maps_compute_route_format_waypoint",
+      "label": "_format_waypoint()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 2,
+      "community_name": "maps.py",
+      "file_type": "code",
+      "norm_label": "_format_waypoint()",
+      "source_file": "providers/maps.py",
+      "source_location": "L175"
+    },
+    {
+      "id": "providers_maps_normalize_place",
+      "label": "_normalize_place()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 2,
+      "community_name": "maps.py",
+      "file_type": "code",
+      "norm_label": "_normalize_place()",
+      "source_file": "providers/maps.py",
+      "source_location": "L32"
+    },
+    {
+      "id": "providers_maps_search_nearby",
+      "label": "search_nearby()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 2,
+      "community_name": "maps.py",
+      "file_type": "code",
+      "norm_label": "search_nearby()",
+      "source_file": "providers/maps.py",
+      "source_location": "L108"
+    },
+    {
+      "id": "databases_dbhelper_delete",
+      "label": ".delete()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 3,
+      "community_name": "DBHelper",
+      "file_type": "code",
+      "norm_label": ".delete()",
+      "source_file": "databases.py",
+      "source_location": "L59"
+    },
+    {
+      "id": "databases_dbhelper_init",
+      "label": ".__init__()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 3,
+      "community_name": "DBHelper",
+      "file_type": "code",
+      "norm_label": ".__init__()",
+      "source_file": "databases.py",
+      "source_location": "L20"
+    },
+    {
+      "id": "databases_dbhelper_retrieve",
+      "label": ".retrieve()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 3,
+      "community_name": "DBHelper",
+      "file_type": "code",
+      "norm_label": ".retrieve()",
+      "source_file": "databases.py",
+      "source_location": "L38"
+    },
+    {
+      "id": "databases_dbhelper_save",
+      "label": ".save()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 3,
+      "community_name": "DBHelper",
+      "file_type": "code",
+      "norm_label": ".save()",
+      "source_file": "databases.py",
+      "source_location": "L30"
+    },
+    {
+      "id": "databases_dbhelper_save_many",
+      "label": ".save_many()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 3,
+      "community_name": "DBHelper",
+      "file_type": "code",
+      "norm_label": ".save_many()",
+      "source_file": "databases.py",
+      "source_location": "L34"
+    },
+    {
+      "id": "databases_dbhelper_select_collection",
+      "label": ".select_collection()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 3,
+      "community_name": "DBHelper",
+      "file_type": "code",
+      "norm_label": ".select_collection()",
+      "source_file": "databases.py",
+      "source_location": "L26"
+    },
+    {
+      "id": "databases_dbhelper_update",
+      "label": ".update()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 3,
+      "community_name": "DBHelper",
+      "file_type": "code",
+      "norm_label": ".update()",
+      "source_file": "databases.py",
+      "source_location": "L48"
+    },
+    {
+      "id": "databases_save_contacts",
+      "label": "save_contacts()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 3,
+      "community_name": "DBHelper",
+      "file_type": "code",
+      "norm_label": "save_contacts()",
+      "source_file": "databases.py",
+      "source_location": "L69"
+    },
+    {
+      "id": "ai_agent_find_hotels",
+      "label": "find_hotels()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 4,
+      "community_name": "search_places",
+      "file_type": "code",
+      "norm_label": "find_hotels()",
+      "source_file": "ai_agent.py",
+      "source_location": "L295"
+    },
+    {
+      "id": "ai_agent_find_nearby",
+      "label": "find_nearby()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 4,
+      "community_name": "search_places",
+      "file_type": "code",
+      "norm_label": "find_nearby()",
+      "source_file": "ai_agent.py",
+      "source_location": "L318"
+    },
+    {
+      "id": "ai_agent_find_places",
+      "label": "find_places()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 4,
+      "community_name": "search_places",
+      "file_type": "code",
+      "norm_label": "find_places()",
+      "source_file": "ai_agent.py",
+      "source_location": "L287"
+    },
+    {
+      "id": "ai_agent_find_restaurants",
+      "label": "find_restaurants()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 4,
+      "community_name": "search_places",
+      "file_type": "code",
+      "norm_label": "find_restaurants()",
+      "source_file": "ai_agent.py",
+      "source_location": "L303"
+    },
+    {
+      "id": "ai_agent_format_places_text",
+      "label": "_format_places_text()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 4,
+      "community_name": "search_places",
+      "file_type": "code",
+      "norm_label": "_format_places_text()",
+      "source_file": "ai_agent.py",
+      "source_location": "L252"
+    },
+    {
+      "id": "providers_maps_search_places",
+      "label": "search_places()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 4,
+      "community_name": "search_places",
+      "file_type": "code",
+      "norm_label": "search_places()",
+      "source_file": "providers/maps.py",
+      "source_location": "L56"
+    },
+    {
+      "id": "app_main",
+      "label": "main()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 5,
+      "community_name": "app.py",
+      "file_type": "code",
+      "norm_label": "main()",
+      "source_file": "app.py",
+      "source_location": "L8"
+    },
+    {
+      "id": "pages_dashboard_page_dashboard",
+      "label": "page_dashboard()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 5,
+      "community_name": "app.py",
+      "file_type": "code",
+      "norm_label": "page_dashboard()",
+      "source_file": "pages/dashboard.py",
+      "source_location": "L3"
     },
     {
       "id": "ai_agent",
@@ -379,131 +379,21 @@
       "source_location": "L1"
     },
     {
-      "id": "ai_agent_rationale_219",
-      "label": "Format a list of normalized place dictionaries into plain structured text.",
-      "_origin": "ast",
-      "community": 0,
-      "community_name": "ai_agent.py",
-      "file_type": "rationale",
-      "norm_label": "format a list of normalized place dictionaries into plain structured text.",
-      "source_file": "ai_agent.py",
-      "source_location": "L219"
-    },
-    {
-      "id": "providers_maps_rationale_57",
-      "label": "Search places using Google Places API (New) Text Search. :param query: Free-\u2026",
-      "_origin": "ast",
-      "community": 0,
-      "community_name": "ai_agent.py",
-      "file_type": "rationale",
-      "norm_label": "search places using google places api (new) text search. :param query: free-...",
-      "source_file": "providers/maps.py",
-      "source_location": "L57"
-    },
-    {
-      "id": "app",
-      "label": "app.py",
-      "_origin": "ast",
-      "community": 1,
-      "community_name": "app.py",
-      "file_type": "code",
-      "norm_label": "app.py",
-      "source_file": "app.py",
-      "source_location": "L1"
-    },
-    {
-      "id": "pages_dashboard",
-      "label": "dashboard.py",
-      "_origin": "ast",
-      "community": 1,
-      "community_name": "app.py",
-      "file_type": "code",
-      "norm_label": "dashboard.py",
-      "source_file": "pages/dashboard.py",
-      "source_location": "L1"
-    },
-    {
-      "id": "pages_execute_calls",
-      "label": "execute_calls.py",
-      "_origin": "ast",
-      "community": 1,
-      "community_name": "app.py",
-      "file_type": "code",
-      "norm_label": "execute_calls.py",
-      "source_file": "pages/execute_calls.py",
-      "source_location": "L1"
-    },
-    {
       "id": "pages_save_tasks",
       "label": "save_tasks.py",
       "_origin": "ast",
-      "community": 1,
-      "community_name": "app.py",
+      "community": 0,
+      "community_name": "ai_agent.py",
       "file_type": "code",
       "norm_label": "save_tasks.py",
       "source_file": "pages/save_tasks.py",
       "source_location": "L1"
     },
     {
-      "id": "databases",
-      "label": "databases.py",
-      "_origin": "ast",
-      "community": 2,
-      "community_name": "DBHelper",
-      "file_type": "code",
-      "norm_label": "databases.py",
-      "source_file": "databases.py",
-      "source_location": "L1"
-    },
-    {
-      "id": "providers_maps",
-      "label": "maps.py",
-      "_origin": "ast",
-      "community": 3,
-      "community_name": "maps.py",
-      "file_type": "code",
-      "norm_label": "maps.py",
-      "source_file": "providers/maps.py",
-      "source_location": "L1"
-    },
-    {
-      "id": "providers_maps_rationale_109",
-      "label": "Search nearby places using Google Places API (New) Nearby Search. :param\u2026",
-      "_origin": "ast",
-      "community": 3,
-      "community_name": "maps.py",
-      "file_type": "rationale",
-      "norm_label": "search nearby places using google places api (new) nearby search. :param...",
-      "source_file": "providers/maps.py",
-      "source_location": "L109"
-    },
-    {
-      "id": "providers_maps_rationale_158",
-      "label": "Compute driving/walking route and estimated travel time using Google Routes API\u2026",
-      "_origin": "ast",
-      "community": 3,
-      "community_name": "maps.py",
-      "file_type": "rationale",
-      "norm_label": "compute driving/walking route and estimated travel time using google routes api...",
-      "source_file": "providers/maps.py",
-      "source_location": "L158"
-    },
-    {
-      "id": "providers_maps_rationale_33",
-      "label": "Normalize raw Google Places API response into a clean dictionary.",
-      "_origin": "ast",
-      "community": 3,
-      "community_name": "maps.py",
-      "file_type": "rationale",
-      "norm_label": "normalize raw google places api response into a clean dictionary.",
-      "source_file": "providers/maps.py",
-      "source_location": "L33"
-    },
-    {
       "id": "caller_agent",
       "label": "caller_agent.py",
       "_origin": "ast",
-      "community": 4,
+      "community": 1,
       "community_name": "config.py",
       "file_type": "code",
       "norm_label": "caller_agent.py",
@@ -514,7 +404,7 @@
       "id": "config",
       "label": "config.py",
       "_origin": "ast",
-      "community": 4,
+      "community": 1,
       "community_name": "config.py",
       "file_type": "code",
       "norm_label": "config.py",
@@ -522,10 +412,120 @@
       "source_location": "L1"
     },
     {
+      "id": "databases",
+      "label": "databases.py",
+      "_origin": "ast",
+      "community": 1,
+      "community_name": "config.py",
+      "file_type": "code",
+      "norm_label": "databases.py",
+      "source_file": "databases.py",
+      "source_location": "L1"
+    },
+    {
+      "id": "providers_maps",
+      "label": "maps.py",
+      "_origin": "ast",
+      "community": 2,
+      "community_name": "maps.py",
+      "file_type": "code",
+      "norm_label": "maps.py",
+      "source_file": "providers/maps.py",
+      "source_location": "L1"
+    },
+    {
+      "id": "providers_maps_rationale_109",
+      "label": "Search nearby places using Google Places API (New) Nearby Search. :param\u2026",
+      "_origin": "ast",
+      "community": 2,
+      "community_name": "maps.py",
+      "file_type": "rationale",
+      "norm_label": "search nearby places using google places api (new) nearby search. :param...",
+      "source_file": "providers/maps.py",
+      "source_location": "L109"
+    },
+    {
+      "id": "providers_maps_rationale_158",
+      "label": "Compute driving/walking route and estimated travel time using Google Routes API\u2026",
+      "_origin": "ast",
+      "community": 2,
+      "community_name": "maps.py",
+      "file_type": "rationale",
+      "norm_label": "compute driving/walking route and estimated travel time using google routes api...",
+      "source_file": "providers/maps.py",
+      "source_location": "L158"
+    },
+    {
+      "id": "providers_maps_rationale_33",
+      "label": "Normalize raw Google Places API response into a clean dictionary.",
+      "_origin": "ast",
+      "community": 2,
+      "community_name": "maps.py",
+      "file_type": "rationale",
+      "norm_label": "normalize raw google places api response into a clean dictionary.",
+      "source_file": "providers/maps.py",
+      "source_location": "L33"
+    },
+    {
+      "id": "ai_agent_rationale_253",
+      "label": "Format a list of normalized place dictionaries into plain structured text.",
+      "_origin": "ast",
+      "community": 4,
+      "community_name": "search_places",
+      "file_type": "rationale",
+      "norm_label": "format a list of normalized place dictionaries into plain structured text.",
+      "source_file": "ai_agent.py",
+      "source_location": "L253"
+    },
+    {
+      "id": "providers_maps_rationale_57",
+      "label": "Search places using Google Places API (New) Text Search. :param query: Free-\u2026",
+      "_origin": "ast",
+      "community": 4,
+      "community_name": "search_places",
+      "file_type": "rationale",
+      "norm_label": "search places using google places api (new) text search. :param query: free-...",
+      "source_file": "providers/maps.py",
+      "source_location": "L57"
+    },
+    {
+      "id": "app",
+      "label": "app.py",
+      "_origin": "ast",
+      "community": 5,
+      "community_name": "app.py",
+      "file_type": "code",
+      "norm_label": "app.py",
+      "source_file": "app.py",
+      "source_location": "L1"
+    },
+    {
+      "id": "pages_dashboard",
+      "label": "dashboard.py",
+      "_origin": "ast",
+      "community": 5,
+      "community_name": "app.py",
+      "file_type": "code",
+      "norm_label": "dashboard.py",
+      "source_file": "pages/dashboard.py",
+      "source_location": "L1"
+    },
+    {
+      "id": "pages_execute_calls",
+      "label": "execute_calls.py",
+      "_origin": "ast",
+      "community": 5,
+      "community_name": "app.py",
+      "file_type": "code",
+      "norm_label": "execute_calls.py",
+      "source_file": "pages/execute_calls.py",
+      "source_location": "L1"
+    },
+    {
       "id": "providers_init",
       "label": "__init__.py",
       "_origin": "ast",
-      "community": 8,
+      "community": 9,
       "community_name": "__init__.py",
       "file_type": "code",
       "norm_label": "__init__.py",
@@ -536,7 +536,7 @@
       "id": "gemini_flash_lite",
       "label": "Gemini 3.1 Flash-Lite",
       "_origin": "semantic",
-      "community": 5,
+      "community": 6,
       "community_name": "Gemini 3.1 Flash-Lite",
       "file_type": "concept",
       "norm_label": "gemini 3.1 flash-lite",
@@ -547,7 +547,7 @@
       "id": "megadelegateai",
       "label": "MegaDelegateAI",
       "_origin": "semantic",
-      "community": 6,
+      "community": 7,
       "community_name": "MegaDelegateAI",
       "file_type": "concept",
       "norm_label": "megadelegateai",
@@ -558,7 +558,7 @@
       "id": "mongodb_atlas",
       "label": "MongoDB Atlas",
       "_origin": "semantic",
-      "community": 7,
+      "community": 8,
       "community_name": "MongoDB Atlas",
       "file_type": "concept",
       "norm_label": "mongodb atlas",
@@ -566,10 +566,32 @@
       "source_file": null
     },
     {
+      "id": "bson",
+      "label": "bson",
+      "community": 0,
+      "community_name": "ai_agent.py",
+      "external": true,
+      "file_type": "concept",
+      "norm_label": "bson",
+      "source_file": "",
+      "type": "external"
+    },
+    {
+      "id": "datetime",
+      "label": "datetime",
+      "community": 0,
+      "community_name": "ai_agent.py",
+      "external": true,
+      "file_type": "concept",
+      "norm_label": "datetime",
+      "source_file": "",
+      "type": "external"
+    },
+    {
       "id": "json",
       "label": "json",
-      "community": 1,
-      "community_name": "app.py",
+      "community": 0,
+      "community_name": "ai_agent.py",
       "external": true,
       "file_type": "concept",
       "norm_label": "json",
@@ -579,8 +601,8 @@
     {
       "id": "random",
       "label": "random",
-      "community": 1,
-      "community_name": "app.py",
+      "community": 0,
+      "community_name": "ai_agent.py",
       "external": true,
       "file_type": "concept",
       "norm_label": "random",
@@ -588,21 +610,10 @@
       "type": "external"
     },
     {
-      "id": "streamlit",
-      "label": "streamlit",
-      "community": 1,
-      "community_name": "app.py",
-      "external": true,
-      "file_type": "concept",
-      "norm_label": "streamlit",
-      "source_file": "",
-      "type": "external"
-    },
-    {
       "id": "time",
       "label": "time",
-      "community": 1,
-      "community_name": "app.py",
+      "community": 0,
+      "community_name": "ai_agent.py",
       "external": true,
       "file_type": "concept",
       "norm_label": "time",
@@ -612,8 +623,8 @@
     {
       "id": "dns_resolver",
       "label": "dns_resolver",
-      "community": 2,
-      "community_name": "DBHelper",
+      "community": 1,
+      "community_name": "config.py",
       "external": true,
       "file_type": "concept",
       "norm_label": "dns_resolver",
@@ -621,42 +632,9 @@
       "type": "external"
     },
     {
-      "id": "pymongo",
-      "label": "pymongo",
-      "community": 2,
-      "community_name": "DBHelper",
-      "external": true,
-      "file_type": "concept",
-      "norm_label": "pymongo",
-      "source_file": "",
-      "type": "external"
-    },
-    {
-      "id": "requests",
-      "label": "requests",
-      "community": 3,
-      "community_name": "maps.py",
-      "external": true,
-      "file_type": "concept",
-      "norm_label": "requests",
-      "source_file": "",
-      "type": "external"
-    },
-    {
-      "id": "datetime",
-      "label": "datetime",
-      "community": 4,
-      "community_name": "config.py",
-      "external": true,
-      "file_type": "concept",
-      "norm_label": "datetime",
-      "source_file": "",
-      "type": "external"
-    },
-    {
       "id": "dotenv",
       "label": "dotenv",
-      "community": 4,
+      "community": 1,
       "community_name": "config.py",
       "external": true,
       "file_type": "concept",
@@ -667,7 +645,7 @@
     {
       "id": "elevenlabs",
       "label": "elevenlabs",
-      "community": 4,
+      "community": 1,
       "community_name": "config.py",
       "external": true,
       "file_type": "concept",
@@ -678,7 +656,7 @@
     {
       "id": "elevenlabs_client",
       "label": "elevenlabs_client",
-      "community": 4,
+      "community": 1,
       "community_name": "config.py",
       "external": true,
       "file_type": "concept",
@@ -689,7 +667,7 @@
     {
       "id": "openai",
       "label": "openai",
-      "community": 4,
+      "community": 1,
       "community_name": "config.py",
       "external": true,
       "file_type": "concept",
@@ -700,11 +678,44 @@
     {
       "id": "os",
       "label": "os",
-      "community": 4,
+      "community": 1,
       "community_name": "config.py",
       "external": true,
       "file_type": "concept",
       "norm_label": "os",
+      "source_file": "",
+      "type": "external"
+    },
+    {
+      "id": "pymongo",
+      "label": "pymongo",
+      "community": 1,
+      "community_name": "config.py",
+      "external": true,
+      "file_type": "concept",
+      "norm_label": "pymongo",
+      "source_file": "",
+      "type": "external"
+    },
+    {
+      "id": "requests",
+      "label": "requests",
+      "community": 2,
+      "community_name": "maps.py",
+      "external": true,
+      "file_type": "concept",
+      "norm_label": "requests",
+      "source_file": "",
+      "type": "external"
+    },
+    {
+      "id": "streamlit",
+      "label": "streamlit",
+      "community": 5,
+      "community_name": "app.py",
+      "external": true,
+      "file_type": "concept",
+      "norm_label": "streamlit",
       "source_file": "",
       "type": "external"
     }
@@ -719,7 +730,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "ai_agent.py",
-      "source_location": "L662",
+      "source_location": "L704",
       "weight": 1.0
     },
     {
@@ -731,7 +742,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "ai_agent.py",
-      "source_location": "L685",
+      "source_location": "L727",
       "weight": 1.0
     },
     {
@@ -743,7 +754,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "ai_agent.py",
-      "source_location": "L719",
+      "source_location": "L761",
       "weight": 1.0
     },
     {
@@ -755,7 +766,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "ai_agent.py",
-      "source_location": "L265",
+      "source_location": "L299",
       "weight": 1.0
     },
     {
@@ -767,7 +778,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "ai_agent.py",
-      "source_location": "L266",
+      "source_location": "L300",
       "weight": 1.0
     },
     {
@@ -779,7 +790,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "ai_agent.py",
-      "source_location": "L290",
+      "source_location": "L324",
       "weight": 1.0
     },
     {
@@ -791,23 +802,23 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "ai_agent.py",
+      "source_location": "L325",
+      "weight": 1.0
+    },
+    {
+      "source": "ai_agent_find_places",
+      "target": "providers_maps_search_places",
+      "relation": "calls",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "call",
+      "source_file": "ai_agent.py",
       "source_location": "L291",
       "weight": 1.0
     },
     {
       "source": "ai_agent_find_places",
-      "target": "providers_maps_search_places",
-      "relation": "calls",
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "confidence_score": 1.0,
-      "context": "call",
-      "source_file": "ai_agent.py",
-      "source_location": "L257",
-      "weight": 1.0
-    },
-    {
-      "source": "ai_agent_find_places",
       "target": "ai_agent_format_places_text",
       "relation": "calls",
       "_origin": "ast",
@@ -815,7 +826,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "ai_agent.py",
-      "source_location": "L258",
+      "source_location": "L292",
       "weight": 1.0
     },
     {
@@ -827,7 +838,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "ai_agent.py",
-      "source_location": "L280",
+      "source_location": "L314",
       "weight": 1.0
     },
     {
@@ -839,7 +850,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "ai_agent.py",
-      "source_location": "L281",
+      "source_location": "L315",
       "weight": 1.0
     },
     {
@@ -851,7 +862,19 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "ai_agent.py",
-      "source_location": "L53",
+      "source_location": "L76",
+      "weight": 1.0
+    },
+    {
+      "source": "ai_agent_generate_itinerary",
+      "target": "time",
+      "relation": "calls",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "call",
+      "source_file": "ai_agent.py",
+      "source_location": "L95",
       "weight": 1.0
     },
     {
@@ -863,7 +886,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "ai_agent.py",
-      "source_location": "L298",
+      "source_location": "L332",
       "weight": 1.0
     },
     {
@@ -875,7 +898,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "ai_agent.py",
-      "source_location": "L19",
+      "source_location": "L17",
       "weight": 1.0
     },
     {
@@ -1060,6 +1083,18 @@
     },
     {
       "source": "ai_agent",
+      "target": "time",
+      "relation": "imports",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "import",
+      "source_file": "ai_agent.py",
+      "source_location": "L5",
+      "weight": 1.0
+    },
+    {
+      "source": "ai_agent",
       "target": "providers_maps_compute_route",
       "relation": "imports",
       "_origin": "ast",
@@ -1067,7 +1102,7 @@
       "confidence_score": 1.0,
       "context": "import",
       "source_file": "ai_agent.py",
-      "source_location": "L6",
+      "source_location": "L8",
       "weight": 1.0
     },
     {
@@ -1079,7 +1114,7 @@
       "confidence_score": 1.0,
       "context": "import",
       "source_file": "ai_agent.py",
-      "source_location": "L6",
+      "source_location": "L8",
       "weight": 1.0
     },
     {
@@ -1091,7 +1126,7 @@
       "confidence_score": 1.0,
       "context": "import",
       "source_file": "ai_agent.py",
-      "source_location": "L6",
+      "source_location": "L8",
       "weight": 1.0
     },
     {
@@ -1336,6 +1371,18 @@
     },
     {
       "source": "ai_agent",
+      "target": "bson",
+      "relation": "imports_from",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "context": "import",
+      "source_file": "ai_agent.py",
+      "source_location": "L6",
+      "weight": 1.0
+    },
+    {
+      "source": "ai_agent",
       "target": "databases",
       "relation": "imports_from",
       "_origin": "ast",
@@ -1343,7 +1390,7 @@
       "confidence_score": 1.0,
       "context": "import",
       "source_file": "ai_agent.py",
-      "source_location": "L5",
+      "source_location": "L7",
       "weight": 1.0
     },
     {
@@ -1355,7 +1402,7 @@
       "confidence_score": 1.0,
       "context": "import",
       "source_file": "ai_agent.py",
-      "source_location": "L6",
+      "source_location": "L8",
       "weight": 1.0
     },
     {
@@ -1522,7 +1569,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "ai_agent.py",
-      "source_location": "L218",
+      "source_location": "L252",
       "weight": 1.0
     },
     {
@@ -1533,7 +1580,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "ai_agent.py",
-      "source_location": "L24",
+      "source_location": "L30",
       "weight": 1.0
     },
     {
@@ -1544,7 +1591,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "ai_agent.py",
-      "source_location": "L646",
+      "source_location": "L688",
       "weight": 1.0
     },
     {
@@ -1746,14 +1793,14 @@
       "weight": 1.0
     },
     {
-      "source": "ai_agent_rationale_219",
+      "source": "ai_agent_rationale_253",
       "target": "ai_agent_format_places_text",
       "relation": "rationale_for",
       "_origin": "ast",
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "ai_agent.py",
-      "source_location": "L219",
+      "source_location": "L253",
       "weight": 1.0
     },
     {
@@ -1857,7 +1904,7 @@
       "confidence_score": 0.85,
       "context": "collection",
       "source_file": "ai_agent.py",
-      "source_location": "L318",
+      "source_location": "L352",
       "weight": 1.0
     },
     {
@@ -1869,7 +1916,7 @@
       "confidence_score": 0.85,
       "context": "collection",
       "source_file": "ai_agent.py",
-      "source_location": "L360",
+      "source_location": "L398",
       "weight": 1.0
     },
     {
@@ -1881,7 +1928,7 @@
       "confidence_score": 0.85,
       "context": "collection",
       "source_file": "ai_agent.py",
-      "source_location": "L384",
+      "source_location": "L422",
       "weight": 1.0
     },
     {
@@ -1893,7 +1940,7 @@
       "confidence_score": 0.85,
       "context": "collection",
       "source_file": "ai_agent.py",
-      "source_location": "L453",
+      "source_location": "L491",
       "weight": 1.0
     },
     {
@@ -1905,7 +1952,7 @@
       "confidence_score": 0.85,
       "context": "collection",
       "source_file": "ai_agent.py",
-      "source_location": "L481",
+      "source_location": "L519",
       "weight": 1.0
     },
     {
@@ -1917,7 +1964,7 @@
       "confidence_score": 0.85,
       "context": "collection",
       "source_file": "ai_agent.py",
-      "source_location": "L505",
+      "source_location": "L543",
       "weight": 1.0
     },
     {
@@ -1929,7 +1976,7 @@
       "confidence_score": 0.85,
       "context": "collection",
       "source_file": "ai_agent.py",
-      "source_location": "L533",
+      "source_location": "L571",
       "weight": 1.0
     },
     {
@@ -1941,10 +1988,10 @@
       "confidence_score": 0.85,
       "context": "collection",
       "source_file": "ai_agent.py",
-      "source_location": "L569",
+      "source_location": "L607",
       "weight": 1.0
     }
   ],
   "hyperedges": [],
-  "built_at_commit": "6e89fe3a14dcdb8693d16b9090872f08b4983010"
+  "built_at_commit": "658c3dd78168397aa25741fa488c6e0562e420d0"
 }

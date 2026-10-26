@@ -2,6 +2,8 @@ from config import openai_client
 import datetime
 import json
 import random
+import time
+from bson import ObjectId
 from databases import db
 from providers.maps import search_places, search_nearby, compute_route
 
@@ -9,26 +11,44 @@ from providers.maps import search_places, search_nearby, compute_route
 
 
 def outer_trip(arguments):
-    arguments['status']='planning'
-    arguments['created_at']= datetime.datetime.now()
+    trip_id = arguments.get('trip_id')
+    if trip_id:
+        # Retry case: skip trip creation and retry itinerary generation directly
+        return generate_itinerary(trip_id, arguments)
+
+    arguments['user_id'] = 'default'
+    arguments['status'] = 'planning'
+    arguments['created_at'] = datetime.datetime.now()
     arguments['tripPlan'] = []
-    # as you told about the return value but i'm not able to fugure it out that which one will work so tell me that and then 
+
     result = db['trips'].insert_one(arguments)
-    trip_id= result.inserted_id
-    
-    generate_itinerary(trip_id, arguments)
-    
-    return 'Trip created successfully with ID: {}'.format(trip_id)
-    
-    
+    trip_id = str(result.inserted_id)
+
+    return generate_itinerary(trip_id, arguments)
+
+
 def generate_itinerary(trip_id, arguments):
-    # cant think of anything yet let's simplify this code file first remove the unnecessary part and then continue 
+    oid = ObjectId(trip_id) if isinstance(trip_id, str) and ObjectId.is_valid(trip_id) else trip_id
+
+    destination = arguments.get('destination')
+    duration = arguments.get('duration')
+    budget = arguments.get('budget', 'No budget specified')
+
+    # If retrying with trip_id only, populate missing fields from existing trip document
+    if not destination or not duration:
+        existing_doc = db['trips'].find_one({'_id': oid})
+        if existing_doc:
+            destination = destination or existing_doc.get('destination')
+            duration = duration or existing_doc.get('duration')
+            if budget == 'No budget specified':
+                budget = existing_doc.get('budget', 'No budget specified')
+
     prompt = f"""you are a master trip planner having experiene in the travel industry of decades now you are given a task to plan a trip itinerary from the following things mentioned below
-    
-    {arguments['destination']}: is the place/destionation this trip will be to
-    {arguments['duration']}: will be how long this trip/itinerary would be 
-    {arguments.get('budget', 'No budget specified')}:if you are provided with this then this is the limit the expense of this trip should be 
-    
+
+    {destination}: is the place/destionation this trip will be to
+    {duration}: will be how long this trip/itinerary would be 
+    {budget}:if you are provided with this then this is the limit the expense of this trip should be 
+
     now using these elements the trip will be designed and the output will be while the output should only be in JSON :
     tripPlan:{{[
         day:[dayNumber,
@@ -36,7 +56,7 @@ def generate_itinerary(trip_id, arguments):
             activities:[place, time, type ,reason ],
             stops: [place, time, type ]
     ]}}
-    
+
     in this 
     day: the will contain data of each day
     dayNumber: the number of the day 
@@ -44,23 +64,37 @@ def generate_itinerary(trip_id, arguments):
     activities: would be a list of all the activites planned on this day which will include the place of activity, time of visit, type of experience , and the reason why this place is recommended
     stops: are the places that are recomended during travel wether to just see or for meals 
     """
-    response = openai_client.chat.completions.create(
-            # model = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-            model = "gemini-3.1-flash-lite",
-            messages=[{"role": "user", "content": prompt}]            
-        )
-    
-    llm_output = json.loads(response.model_dump_json(indent=2))
-    content = llm_output['choices'][0]['message']['content']
-    raw_content = content.strip()
-    if raw_content.startswith("```"):
-        raw_content = raw_content.split("\n", 1)[1] if "\n" in raw_content else raw_content[3:]
-    if raw_content.endswith("```"):
-        raw_content = raw_content.rsplit("```", 1)[0]
-    trip_plan = json.loads(raw_content.strip())
-    plan_data = trip_plan.get('tripPlan', trip_plan) if isinstance(trip_plan, dict) else trip_plan
-    db['trips'].update_one({'_id': trip_id}, {'$set': {'tripPlan': plan_data}})
-    return 'Trip itinerary generated and saved successfully for trip ID: {}'.format(trip_id)
+
+    last_error = None
+    for attempt in range(2):
+        try:
+            response = openai_client.chat.completions.create(
+                model="gemini-3.5-flash-lite",
+                messages=[{"role": "user", "content": prompt}]
+            )
+
+            llm_output = json.loads(response.model_dump_json(indent=2))
+            content = llm_output['choices'][0]['message']['content']
+            raw_content = content.strip()
+            if raw_content.startswith("```"):
+                raw_content = raw_content.split("\n", 1)[1] if "\n" in raw_content else raw_content[3:]
+            if raw_content.endswith("```"):
+                raw_content = raw_content.rsplit("```", 1)[0]
+            trip_plan = json.loads(raw_content.strip())
+            plan_data = trip_plan.get('tripPlan', trip_plan) if isinstance(trip_plan, dict) else trip_plan
+
+            db['trips'].update_one(
+                {'_id': oid},
+                {'$set': {'tripPlan': plan_data, 'status': 'completed'}}
+            )
+            return f'Trip itinerary generated and saved successfully for trip ID: {trip_id}'
+
+        except Exception as e:
+            last_error = e
+            if attempt == 0:
+                time.sleep(2)
+
+    return f"Failed to generate itinerary for trip ID: {trip_id}. Error: {str(last_error)}. You can retry by calling outer_trip with trip_id='{trip_id}'."
 
 def get_itinerary(arguments):
     query = {}
@@ -319,10 +353,14 @@ registry = {
         'type':"function",
         'function': {
             'name':"outer_trip",
-            'description':"Save the trip in MongoDB Atlas",
+            'description':"Create a new trip and generate its itinerary, or retry itinerary generation for an existing trip_id.",
             'parameters':{
                 'type':'object',
                 'properties':{
+                    "trip_id": {
+                        "type": "string",
+                        "description": "Optional MongoDB trip ID. Pass this when retrying a failed itinerary generation to avoid creating a duplicate trip document."
+                    },
                     "title": {
                         "type": "string",
                         "description": "Title of the Trip",
@@ -362,20 +400,20 @@ registry = {
             'type': "function",
             'function': {
                 'name': "get_itinerary",
-                'description': "Retrieve an existing trip itinerary from MongoDB Atlas by destination and optional title",
+                'description': "Retrieve existing trip itineraries from MongoDB. Call with no arguments to list all trips, or filter by destination and optional title.",
                 'parameters': {
                     'type': 'object',
                     'properties': {
                         "destination": {
                             "type": "string",
-                            "description": "Name of the destination to retrieve the trip itinerary for",
+                            "description": "Optional destination name to filter trips for. Omit to list all trips.",
                         },
                         "title": {
                             "type": "string",
                             "description": "Optional title of the trip to filter if multiple trips exist for the destination",
                         }
                     },
-                    'required': ['destination'],
+                    'required': [],
                 }
             }
         }
@@ -599,16 +637,16 @@ SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help
 
 ## What you can do
 - Create a new trip and generate a day-by-day itinerary
-- Show the user their current itinerary
+- Show the user their current itinerary or list all existing trips
 - Modify an existing itinerary: add activities, remove activities, change activity details, or update top-level trip fields
 - Search for attractions, places to visit, hotels, and restaurants with real ratings and locations
 - Calculate travel directions, distance, and transit time between places
 
 ## Tools available
 
-**outer_trip** — Call this when the user wants to plan a new trip. Collects destination and duration (required), plus optional fields like budget and trip style. Creates the trip and generates the full itinerary in one call. Do not call this if a trip already exists for this conversation.
+**outer_trip** — Call this when the user wants to plan a new trip. Collects destination and duration (required), plus optional fields like budget and trip style. Creates the trip and generates the full itinerary in one call. Do not call this if a trip already exists for this conversation. If itinerary generation failed previously, pass the existing trip_id to outer_trip(trip_id=...) on retry to resume generation without creating a duplicate trip document.
 
-**get_itinerary** — Call this when the user asks to see their itinerary, or before any call to update_itinerary. Returns the current state of the trip including the exact trip_id and exact activity names stored in the database.
+**get_itinerary** — Call this when the user asks to see their itinerary, or to list all existing trips, or before any call to update_itinerary. Call with no arguments (empty dict {}) to list all trips in the database. Returns the current state of the trip including the exact trip_id and exact activity names stored in the database.
 
 **update_itinerary** — Call this when the user wants to change an existing itinerary. Supports four operations: add, remove, modify, update_field.
 
@@ -631,6 +669,10 @@ SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help
 3. **Do not fabricate place, hotel, or route information.** Use the maps tools (`find_places`, `find_hotels`, `find_restaurants`, `find_nearby`, `get_directions`) for real ratings, addresses, links, and transit times. If the user asks for something outside your current capabilities (like real-time flight bookings or live weather), say so clearly.
 
 4. **One active trip at a time.** This version of Traventure works with a single trip per conversation. Do not attempt to manage multiple trips simultaneously.
+
+5. **Listing trips:** When the user asks "what trips do I have?", "show my trips", "list all trips", or asks about existing plans without naming a destination, call get_itinerary with no arguments ({}). Do NOT ask the user for a destination first.
+
+6. **Retrying failed generation:** If itinerary generation fails during outer_trip, pass the returned trip_id back to outer_trip(trip_id=...) on retry. Never create a new trip when retrying a failed generation.
 
 ## Behaviour
 - Be concise. Confirm actions after they complete, not before.

@@ -67,9 +67,12 @@ trip
 
 ### `outer_trip` + `generate_itinerary` (Completed and Tested)
 - `outer_trip` is the LLM-facing registered function
+- **Idempotency on Retry**: Accepts optional `trip_id`. If `trip_id` is passed, skips document insertion and calls `generate_itinerary` directly for that existing trip.
+- **User Scoping Placeholder**: Documents are inserted with `"user_id": "default"` for future multi-user auth support.
+- **Retry Mechanism**: `generate_itinerary` performs 1 internal retry with a 2-second backoff. On final failure, returns the `trip_id` in the error response so the LLM can resume generation on the same document without inserting duplicates.
 - It inserts the trip document into MongoDB, then calls `generate_itinerary` internally
-- `generate_itinerary` calls the LLM with a structured prompt, parses the JSON response, updates the trip document with `tripPlan`
-- Schema: Required: `destination`, `duration`. Optional: `start_date`, `end_date`, `budget`, `title`, `description`
+- `generate_itinerary` calls the LLM with a structured prompt, parses the JSON response, updates the trip document with `tripPlan` and `status='completed'`.
+- Schema: Required: `destination`, `duration`. Optional: `trip_id`, `start_date`, `end_date`, `budget`, `title`, `description`
 - `status='planning'` and `created_at` added by code, not LLM
 - `tripPlan=[]` initialized at insert, populated by `generate_itinerary`
 - **End-to-end test passed** — full trip document with populated `tripPlan` confirmed in MongoDB Atlas `traventureai.trips`
@@ -88,7 +91,8 @@ trip
 
 ### `get_itinerary` (Completed and Tested)
 - LLM-facing registered function in `registry`
-- Query: Queries `db['trips']` using case-insensitive regex for `destination` and optional `title`
+- Query: Queries `db['trips']` using case-insensitive regex for `destination` and optional `title`. Calling with empty arguments queries `{}` to return all trips.
+- Schema: `destination` is optional (`required: []`), allowing the LLM to call it with `{}` to list all trips.
 - Branching logic:
   - `len == 0`: Returns clean "No trips found matching your request" message, prompting LLM to offer new trip creation
   - `len == 1`: Formats metadata (Trip ID, title, destination, duration, budget, dates, description) and day-by-day plan (activities, stops) into plain structured text
