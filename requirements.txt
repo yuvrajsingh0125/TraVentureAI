@@ -3,3 +3,5 @@ openai
 pymongo[srv]
 elevenlabs
 python-dotenv
+fastapi
+uvicorn

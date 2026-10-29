@@ -149,14 +149,25 @@ trip
 
 ---
 
+### FastAPI Gateway Layer (Completed and Tested)
+- **Directory Structure (`backend/`)**:
+  - `backend/main.py`: FastAPI application with CORS middleware and `/health` route.
+  - `backend/schemas.py`: Pydantic models for `ChatMessage`, `ChatRequest`, `ChatResponse`.
+  - `backend/routers/chat.py`: Synchronous `POST /api/chat` endpoint executing `agentic_task` in FastAPI's background threadpool.
+- **End-to-End Test Passed**:
+  - Verified `GET /health` returns `{"status": "ok", "service": "traventure-backend"}`.
+  - Verified `POST /api/chat` with `"What trips do I have?"` triggers `get_itinerary({})` tool call and returns all 3 trips via HTTP JSON response.
+
+---
+
 ## Next Session — Start Here
 
-### Immediate Task: Streamlit UI Refactor
+### Immediate Task: Verify Remaining Tools via HTTP & Build React Frontend
 
-**Goal:** Transition legacy task-automation UI into a dedicated Traventure travel interface.
-- Rename/refactor `pages/save_tasks.py` into a trip planner / chat page (`pages/trip_planner.py` or similar).
-- Update navigation in `app.py`.
-- Improve conversation display and itinerary visualization.
+**Goal:** Verify the remaining 7 tools over HTTP, then initialize and build the React frontend.
+- Test `outer_trip`, `update_itinerary`, and the 5 map tools (`find_places`, `find_hotels`, `find_restaurants`, `find_nearby`, `get_directions`) via `curl` against `POST /api/chat`.
+- Add read-only `backend/routers/trips.py` for direct frontend trip queries.
+- Build React Web frontend with chat interface and day-by-day itinerary view.
 
 ---
 
