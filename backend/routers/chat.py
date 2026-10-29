@@ -17,3 +17,4 @@ def chat_endpoint(request: ChatRequest):
         role="assistant",
         content=result.get("text", "")
     )
+

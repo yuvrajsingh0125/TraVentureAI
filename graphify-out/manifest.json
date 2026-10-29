@@ -120,10 +120,10 @@
     "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
   },
   "backend/main.py": {
-    "mtime": 1793294786.3146174,
-    "seen": 1793294934.93474,
-    "ast_hash": "1708931ae4eff11f22f92e25b6bcfadb",
-    "semantic_hash": "1708931ae4eff11f22f92e25b6bcfadb"
+    "mtime": 1793295618.6426382,
+    "seen": 1793295738.4092414,
+    "ast_hash": "ad7dea152946ea22398defc155cc99da",
+    "semantic_hash": "ad7dea152946ea22398defc155cc99da"
   },
   "backend/routers/__init__.py": {
     "mtime": 1793294740.770397,
@@ -132,15 +132,21 @@
     "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
   },
   "backend/routers/chat.py": {
-    "mtime": 1793294766.5663638,
-    "seen": 1793294934.934746,
-    "ast_hash": "6e225bf207d6f9e1d09312d2d5ea3424",
-    "semantic_hash": "6e225bf207d6f9e1d09312d2d5ea3424"
+    "mtime": 1793295089.8574,
+    "seen": 1793295738.4099472,
+    "ast_hash": "3528a8e52cd02dad39000c24a019fc27",
+    "semantic_hash": "3528a8e52cd02dad39000c24a019fc27"
   },
   "backend/schemas.py": {
-    "mtime": 1793294751.8077493,
-    "seen": 1793294934.9347486,
-    "ast_hash": "22640e2c7117c564b5d691b706e70892",
-    "semantic_hash": "22640e2c7117c564b5d691b706e70892"
+    "mtime": 1793295071.875422,
+    "seen": 1793295738.4099572,
+    "ast_hash": "d10081bf5e22df0c3601cdc6a4a11189",
+    "semantic_hash": "d10081bf5e22df0c3601cdc6a4a11189"
+  },
+  "backend/routers/trips.py": {
+    "mtime": 1793295605.7500937,
+    "seen": 1793295738.4099524,
+    "ast_hash": "fdbcc22b7e7c7bbd9a580520c69522f4",
+    "semantic_hash": "fdbcc22b7e7c7bbd9a580520c69522f4"
   }
 }

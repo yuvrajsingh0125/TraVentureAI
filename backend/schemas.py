@@ -16,3 +16,4 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     role: str = "assistant"
     content: str
+

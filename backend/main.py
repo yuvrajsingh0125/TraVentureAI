@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from backend.routers import chat
+from backend.routers import chat, trips
 
 app = FastAPI(
     title="Traventure AI API",
@@ -19,8 +19,10 @@ app.add_middleware(
 )
 
 app.include_router(chat.router)
+app.include_router(trips.router)
 
 
 @app.get("/health", tags=["system"])
 def health_check():
     return {"status": "ok", "service": "traventure-backend"}
+
