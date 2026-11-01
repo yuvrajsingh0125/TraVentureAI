@@ -62,3 +62,4 @@ def get_trip_detail(trip_id: str):
         raise HTTPException(status_code=404, detail="Trip not found")
 
     return _serialize_trip(doc, include_plan=True)
+

@@ -149,25 +149,33 @@ trip
 
 ---
 
-### FastAPI Gateway Layer (Completed and Tested)
+### FastAPI Gateway Layer & Boundary Verification (Completed and Tested)
 - **Directory Structure (`backend/`)**:
   - `backend/main.py`: FastAPI application with CORS middleware and `/health` route.
   - `backend/schemas.py`: Pydantic models for `ChatMessage`, `ChatRequest`, `ChatResponse`.
   - `backend/routers/chat.py`: Synchronous `POST /api/chat` endpoint executing `agentic_task` in FastAPI's background threadpool.
-- **End-to-End Test Passed**:
-  - Verified `GET /health` returns `{"status": "ok", "service": "traventure-backend"}`.
-  - Verified `POST /api/chat` with `"What trips do I have?"` triggers `get_itinerary({})` tool call and returns all 3 trips via HTTP JSON response.
+  - `backend/routers/trips.py`: Direct MongoDB endpoints (`GET /api/trips` list view and `GET /api/trips/{trip_id}` detail view).
+- **Automated Smoke Test (`scripts/smoke_test_api.py`)**:
+  - **10/10 Tests Passed** across 4 risk groups with strict latency thresholds:
+    - Group 1 (Maps/Discovery): `find_hotels` (5.2s), `find_places` (4.1s), `find_restaurants` (7.8s), `find_nearby` (5.2s), `get_directions` (5.5s) (all well under 15s max).
+    - Group 2 (Retrieval): `get_itinerary` targeted query (6.0s / 15s max).
+    - Group 3 (Modification): `update_itinerary` agentic chat (5.8s / 30s max) + direct REST DB confirmation (0.2s / 5s max).
+    - Group 4 (Creation): `outer_trip` plan generation (7.7s / 45s max) + direct REST DB confirmation (0.05s / 5s max) + automated MongoDB cleanup.
+- **Resilience Enhancement in `ai_agent.py`**:
+  - Added internal retry loop with 3s backoff around `openai_client.chat.completions.create` to gracefully handle Free-Tier 15 RPM rate limits.
 
 ---
 
 ## Next Session — Start Here
 
-### Immediate Task: Verify Remaining Tools via HTTP & Build React Frontend
+### Immediate Task: Scaffold & Build React Web Frontend (`frontend/`)
 
-**Goal:** Verify the remaining 7 tools over HTTP, then initialize and build the React frontend.
-- Test `outer_trip`, `update_itinerary`, and the 5 map tools (`find_places`, `find_hotels`, `find_restaurants`, `find_nearby`, `get_directions`) via `curl` against `POST /api/chat`.
-- Add read-only `backend/routers/trips.py` for direct frontend trip queries.
-- Build React Web frontend with chat interface and day-by-day itinerary view.
+**Goal:** Build the React web frontend connected to the verified FastAPI backend.
+- Initialize Vite + React with Tailwind CSS in `frontend/`.
+- Build the **Split-Screen Trip Workspace**:
+  - Left pane: Chat interface connected to `POST /api/chat`.
+  - Right pane: Visual day-by-day itinerary view pulling from `GET /api/trips/{trip_id}`.
+- Add interactive Map component (Leaflet / MapLibre) for route and place visualization.
 
 ---
 

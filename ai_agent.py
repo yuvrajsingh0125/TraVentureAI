@@ -691,12 +691,27 @@ def agentic_task(input_list):
         input_list.insert(0, {'role': 'system', 'content': SYSTEM_PROMPT})
 
     # to pass data to the LLM and initialize the calling
-    response = openai_client.chat.completions.create(
-        # model = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        model = "gemini-3.5-flash-lite",
-        messages=input_list,
-        tools = tools
-    )
+    last_error = None
+    response = None
+    for attempt in range(2):
+        try:
+            response = openai_client.chat.completions.create(
+                model="gemini-3.5-flash-lite",
+                messages=input_list,
+                tools=tools
+            )
+            break
+        except Exception as e:
+            last_error = e
+            print(f"[WARN] LLM API call attempt {attempt + 1} failed: {e}")
+            if attempt == 0:
+                time.sleep(3)
+
+    if response is None:
+        return {
+            'role': 'assistant',
+            'text': f"I'm temporarily experiencing service delays ({type(last_error).__name__}). Please try your request again in a few seconds."
+        }
     
     # getting the output
     llm_output = response.model_dump_json(indent = 2)
