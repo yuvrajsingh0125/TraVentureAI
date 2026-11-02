@@ -10,7 +10,11 @@ import {
   RefreshCw, 
   Utensils, 
   Sparkles,
-  Luggage
+  Luggage,
+  Compass,
+  ChevronsUpDown,
+  Maximize2,
+  Minimize2
 } from 'lucide-react';
 import type { TripDetail, TripSummary } from '../types';
 
@@ -20,8 +24,30 @@ interface ItineraryPanelProps {
   activeTripId: string | null;
   isLoadingTrips: boolean;
   isLoadingDetail: boolean;
+  isExpandedFull?: boolean;
+  onToggleExpandFull?: () => void;
   onSelectTrip: (id: string) => Promise<void>;
   onRefresh: () => Promise<void>;
+}
+
+// Color badges for activity types
+function getActivityBadge(type?: string) {
+  if (!type) return { bg: 'bg-stone-100', text: 'text-stone-700', border: 'border-stone-200' };
+  const lower = type.toLowerCase();
+
+  if (lower.includes('cultur') || lower.includes('spirit') || lower.includes('relig') || lower.includes('temple')) {
+    return { bg: 'bg-indigo-50', text: 'text-indigo-800', border: 'border-indigo-200/80' };
+  }
+  if (lower.includes('nature') || lower.includes('trek') || lower.includes('scenic') || lower.includes('advent')) {
+    return { bg: 'bg-emerald-50', text: 'text-emerald-800', border: 'border-emerald-200/80' };
+  }
+  if (lower.includes('food') || lower.includes('din') || lower.includes('lunch') || lower.includes('meal')) {
+    return { bg: 'bg-rose-50', text: 'text-rose-800', border: 'border-rose-200/80' };
+  }
+  if (lower.includes('shop') || lower.includes('market') || lower.includes('craft')) {
+    return { bg: 'bg-purple-50', text: 'text-purple-800', border: 'border-purple-200/80' };
+  }
+  return { bg: 'bg-amber-50', text: 'text-amber-800', border: 'border-amber-200/80' };
 }
 
 export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
@@ -30,6 +56,8 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
   activeTripId,
   isLoadingTrips,
   isLoadingDetail,
+  isExpandedFull,
+  onToggleExpandFull,
   onSelectTrip,
   onRefresh,
 }) => {
@@ -38,7 +66,7 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
   const toggleDay = (dayNum: number) => {
     setExpandedDays((prev) => ({
       ...prev,
-      [dayNum]: prev[dayNum] !== undefined ? !prev[dayNum] : false, // default true if undefined
+      [dayNum]: prev[dayNum] !== undefined ? !prev[dayNum] : false,
     }));
   };
 
@@ -46,36 +74,49 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
     return expandedDays[dayNum] !== false; // default open
   };
 
+  const toggleAllDays = () => {
+    const allDays = activeTrip?.tripPlan || [];
+    const hasAnyClosed = allDays.some((d) => !isDayExpanded(d.dayNumber));
+    const nextState: Record<number, boolean> = {};
+    allDays.forEach((d) => {
+      nextState[d.dayNumber] = hasAnyClosed;
+    });
+    setExpandedDays(nextState);
+  };
+
   return (
-    <div className="flex flex-col h-full bg-stone-50 overflow-hidden">
-      {/* Header & Trip Selector Bar */}
-      <div className="px-6 py-4 bg-white border-b border-stone-200 flex flex-wrap items-center justify-between gap-4">
+    <div className="flex flex-col h-full bg-stone-100/60 overflow-hidden">
+      {/* Top Bar / Controls */}
+      <div className="px-6 py-3.5 bg-white border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center">
+          <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-800 flex items-center justify-center shadow-2xs">
             <Luggage className="w-4 h-4" />
           </div>
           <div>
-            <h2 className="text-sm font-semibold text-stone-900 tracking-tight">Active Itinerary Canvas</h2>
-            <p className="text-xs text-stone-500">
-              {trips.length} saved trip{trips.length === 1 ? '' : 's'} in Atlas
+            <h2 className="text-xs font-bold text-stone-900 tracking-tight">Active Itinerary Canvas</h2>
+            <p className="text-[11px] text-stone-500">
+              {trips.length} saved itinerary{trips.length === 1 ? '' : 'ies'} in Atlas
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
           {trips.length > 0 && (
-            <select
-              value={activeTripId || ''}
-              onChange={(e) => onSelectTrip(e.target.value)}
-              disabled={isLoadingTrips || isLoadingDetail}
-              className="text-xs font-medium bg-stone-50 border border-stone-200 rounded-lg px-3 py-1.5 text-stone-700 hover:border-stone-300 focus:outline-hidden focus:ring-1 focus:ring-stone-900"
-            >
-              {trips.map((t) => (
-                <option key={t._id} value={t._id}>
-                  {t.title} ({t.duration}d)
-                </option>
-              ))}
-            </select>
+            <div className="relative">
+              <select
+                value={activeTripId || ''}
+                onChange={(e) => onSelectTrip(e.target.value)}
+                disabled={isLoadingTrips || isLoadingDetail}
+                className="text-xs font-semibold bg-stone-50 border border-stone-300 rounded-lg pl-3 pr-8 py-1.5 text-stone-800 hover:border-stone-400 focus:outline-hidden focus:ring-1 focus:ring-stone-900 appearance-none cursor-pointer transition-colors"
+              >
+                {trips.map((t) => (
+                  <option key={t._id} value={t._id}>
+                    {t.title} ({t.duration}d)
+                  </option>
+                ))}
+              </select>
+              <ChevronsUpDown className="w-3.5 h-3.5 text-stone-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
           )}
 
           <button
@@ -83,26 +124,41 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
             onClick={onRefresh}
             disabled={isLoadingTrips || isLoadingDetail}
             className="p-1.5 rounded-lg border border-stone-200 hover:bg-stone-50 text-stone-600 hover:text-stone-900 transition-colors cursor-pointer disabled:opacity-50"
-            title="Refresh Trips and Active Plan"
+            title="Refresh Trips and Plan from Atlas"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoadingTrips || isLoadingDetail ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoadingTrips || isLoadingDetail ? 'animate-spin text-amber-600' : ''}`} />
           </button>
+
+          {onToggleExpandFull && (
+            <button
+              type="button"
+              onClick={onToggleExpandFull}
+              className="p-1.5 rounded-lg border border-stone-200 hover:bg-stone-50 text-stone-600 hover:text-stone-900 transition-colors cursor-pointer"
+              title={isExpandedFull ? 'Restore Split View' : 'Maximize Canvas (Full Width)'}
+            >
+              {isExpandedFull ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
         </div>
       </div>
 
       {/* Main Content Area */}
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
         {isLoadingDetail ? (
-          <div className="h-64 flex flex-col items-center justify-center text-stone-400 gap-2">
-            <RefreshCw className="w-6 h-6 animate-spin text-stone-500" />
-            <span className="text-xs font-medium">Loading itinerary details...</span>
+          <div className="h-64 flex flex-col items-center justify-center text-stone-400 gap-2.5">
+            <RefreshCw className="w-6 h-6 animate-spin text-amber-600" />
+            <span className="text-xs font-semibold text-stone-600">Syncing itinerary from Atlas...</span>
           </div>
         ) : !activeTrip ? (
-          <div className="h-full min-h-[400px] flex flex-col items-center justify-center text-center p-8 bg-white border border-stone-200/80 rounded-2xl">
-            <div className="w-12 h-12 rounded-xl bg-stone-100 flex items-center justify-center text-stone-400 mb-3">
-              <Luggage className="w-6 h-6" />
+          <div className="h-full min-h-[420px] flex flex-col items-center justify-center text-center p-8 bg-white border border-stone-200 rounded-2xl shadow-xs">
+            <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200/70 flex items-center justify-center text-amber-700 mb-3.5 shadow-2xs">
+              <Compass className="w-7 h-7" />
             </div>
-            <h3 className="text-base font-semibold text-stone-800">No Trip Selected</h3>
+            <h3 className="text-base font-bold text-stone-900">No Itinerary Selected</h3>
             <p className="text-xs text-stone-500 max-w-sm mt-1 leading-relaxed">
               Select an existing trip from the dropdown above, or use the chat to create an itinerary with live route and place discovery.
             </p>
@@ -110,52 +166,58 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
         ) : (
           <div className="space-y-6 max-w-4xl mx-auto">
             {/* Trip Hero Card */}
-            <div className="bg-white border border-stone-200 rounded-2xl p-6 shadow-xs">
+            <div className="bg-white border border-stone-200/90 rounded-2xl p-6 shadow-xs relative overflow-hidden">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200/60 mb-2">
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200/70 mb-2.5">
                     <MapPin className="w-3 h-3 text-amber-600" />
                     {activeTrip.destination || 'Destination'}
                   </div>
-                  <h1 className="text-xl font-bold text-stone-900 tracking-tight">
+                  <h1 className="text-xl font-extrabold text-stone-900 tracking-tight">
                     {activeTrip.title}
                   </h1>
                 </div>
-                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-stone-100 text-stone-700 capitalize">
+                <div className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-stone-100 text-stone-700 capitalize border border-stone-200/60 shadow-2xs">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                   {activeTrip.status}
                 </div>
               </div>
 
               {activeTrip.description && (
-                <p className="text-xs text-stone-600 mt-3 leading-relaxed border-t border-stone-100 pt-3">
+                <p className="text-xs text-stone-600 mt-3.5 leading-relaxed border-t border-stone-100 pt-3">
                   {activeTrip.description}
                 </p>
               )}
 
               {/* Key Metrics */}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-4 pt-4 border-t border-stone-100 text-xs">
-                <div className="flex items-center gap-2 text-stone-600">
-                  <Calendar className="w-4 h-4 text-stone-400" />
+                <div className="flex items-center gap-2.5 text-stone-600">
+                  <div className="w-7 h-7 rounded-lg bg-stone-100 flex items-center justify-center text-stone-500">
+                    <Calendar className="w-4 h-4" />
+                  </div>
                   <div>
-                    <span className="block text-[10px] uppercase font-semibold text-stone-400">Duration</span>
-                    <span className="font-medium text-stone-800">{activeTrip.duration || 'N/A'} Days</span>
+                    <span className="block text-[10px] uppercase font-bold text-stone-400">Duration</span>
+                    <span className="font-semibold text-stone-900">{activeTrip.duration || 'N/A'} Days</span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 text-stone-600">
-                  <Wallet className="w-4 h-4 text-stone-400" />
+                <div className="flex items-center gap-2.5 text-stone-600">
+                  <div className="w-7 h-7 rounded-lg bg-amber-50 flex items-center justify-center text-amber-700 border border-amber-200/60">
+                    <Wallet className="w-4 h-4" />
+                  </div>
                   <div>
-                    <span className="block text-[10px] uppercase font-semibold text-stone-400">Budget</span>
-                    <span className="font-medium text-stone-800">{activeTrip.budget || 'Flexible'}</span>
+                    <span className="block text-[10px] uppercase font-bold text-stone-400">Budget</span>
+                    <span className="font-semibold text-stone-900">{activeTrip.budget || 'Flexible'}</span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 text-stone-600">
-                  <Clock className="w-4 h-4 text-stone-400" />
+                <div className="flex items-center gap-2.5 text-stone-600">
+                  <div className="w-7 h-7 rounded-lg bg-stone-100 flex items-center justify-center text-stone-500">
+                    <Clock className="w-4 h-4" />
+                  </div>
                   <div>
-                    <span className="block text-[10px] uppercase font-semibold text-stone-400">Created</span>
-                    <span className="font-medium text-stone-800">
+                    <span className="block text-[10px] uppercase font-bold text-stone-400">Created</span>
+                    <span className="font-semibold text-stone-900">
                       {activeTrip.created_at ? new Date(activeTrip.created_at).toLocaleDateString() : 'Recent'}
                     </span>
                   </div>
@@ -163,20 +225,33 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
               </div>
             </div>
 
-            {/* Daily Timeline */}
-            <div className="space-y-4">
+            {/* Daily Schedule Timeline */}
+            <div className="space-y-3.5">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-stone-400">
-                  Day-by-Day Schedule ({activeTrip.tripPlan?.length || 0} Days)
-                </h3>
-                <span className="text-xs text-stone-500">Live synced from MongoDB</span>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">
+                    Day-by-Day Schedule ({activeTrip.tripPlan?.length || 0} Days)
+                  </h3>
+                  <span className="w-1 h-1 rounded-full bg-stone-400" />
+                  <span className="text-[11px] text-stone-400">Atlas Real-Time Sync</span>
+                </div>
+
+                {activeTrip.tripPlan && activeTrip.tripPlan.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={toggleAllDays}
+                    className="text-[11px] font-semibold text-amber-700 hover:text-amber-800 transition-colors cursor-pointer"
+                  >
+                    Toggle All Days
+                  </button>
+                )}
               </div>
 
               {(!activeTrip.tripPlan || activeTrip.tripPlan.length === 0) ? (
-                <div className="p-8 text-center bg-white border border-dashed border-stone-300 rounded-xl">
+                <div className="p-8 text-center bg-white border border-dashed border-stone-300 rounded-2xl shadow-2xs">
                   <Sparkles className="w-6 h-6 text-stone-400 mx-auto mb-2" />
-                  <p className="text-xs text-stone-500">
-                    No itinerary days generated yet. Ask the chat agent to generate daily plans for this trip!
+                  <p className="text-xs text-stone-500 font-medium">
+                    No itinerary days generated yet. Ask Traventure Agent in the chat to plan days for this trip!
                   </p>
                 </div>
               ) : (
@@ -185,24 +260,24 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                   return (
                     <div
                       key={day.dayNumber}
-                      className="bg-white border border-stone-200 rounded-xl overflow-hidden shadow-xs transition-all"
+                      className="bg-white border border-stone-200 rounded-xl overflow-hidden shadow-2xs transition-all hover:border-stone-300"
                     >
                       {/* Day Header Accordion Toggle */}
                       <button
                         type="button"
                         onClick={() => toggleDay(day.dayNumber)}
-                        className="w-full px-5 py-4 flex items-center justify-between hover:bg-stone-50/70 transition-colors text-left cursor-pointer"
+                        className="w-full px-5 py-3.5 flex items-center justify-between hover:bg-stone-50/80 transition-colors text-left cursor-pointer"
                       >
                         <div className="flex items-center gap-3">
-                          <span className="w-7 h-7 rounded-lg bg-stone-900 text-stone-100 text-xs font-bold flex items-center justify-center">
+                          <span className="w-7 h-7 rounded-lg bg-stone-900 text-stone-100 text-xs font-bold flex items-center justify-center shadow-xs">
                             D{day.dayNumber}
                           </span>
                           <div>
-                            <h4 className="text-sm font-semibold text-stone-900">
+                            <h4 className="text-xs font-bold text-stone-900">
                               Day {day.dayNumber}: {day.dayType || 'Exploration'}
                             </h4>
                             <span className="text-[11px] text-stone-500">
-                              {(day.activities?.length || 0)} activities • {(day.stops?.length || 0)} stops
+                              {(day.activities?.length || 0)} highlights • {(day.stops?.length || 0)} dining/stops
                             </span>
                           </div>
                         </div>
@@ -215,50 +290,53 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
 
                       {/* Day Content */}
                       {expanded && (
-                        <div className="px-5 pb-5 pt-2 border-t border-stone-100 space-y-4">
+                        <div className="px-5 pb-5 pt-3 border-t border-stone-100 space-y-4 bg-stone-50/30">
                           {/* Activities */}
                           {day.activities && day.activities.length > 0 && (
                             <div>
-                              <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-2 flex items-center gap-1.5">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 mb-2.5 flex items-center gap-1.5">
                                 <Sparkles className="w-3 h-3 text-amber-500" />
                                 Key Activities & Highlights
                               </div>
-                              <div className="space-y-2.5">
-                                {day.activities.map((act, idx) => (
-                                  <div
-                                    key={idx}
-                                    className="p-3 rounded-lg bg-stone-50 border border-stone-200/80 flex flex-col gap-1 text-xs"
-                                  >
-                                    <div className="flex items-center justify-between gap-2">
-                                      <span className="font-semibold text-stone-900">{act.place}</span>
-                                      <div className="flex items-center gap-2">
-                                        {act.time && (
-                                          <span className="px-2 py-0.5 rounded bg-white border border-stone-200 text-stone-600 font-medium text-[10px]">
-                                            {act.time}
-                                          </span>
-                                        )}
-                                        {act.type && (
-                                          <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/60 font-medium text-[10px]">
-                                            {act.type}
-                                          </span>
-                                        )}
+                              <div className="space-y-2">
+                                {day.activities.map((act, idx) => {
+                                  const badge = getActivityBadge(act.type);
+                                  return (
+                                    <div
+                                      key={idx}
+                                      className="p-3 rounded-xl bg-white border border-stone-200/90 flex flex-col gap-1 text-xs shadow-2xs"
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="font-bold text-stone-900">{act.place}</span>
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                          {act.time && (
+                                            <span className="px-2 py-0.5 rounded-md bg-stone-100 border border-stone-200/80 text-stone-700 font-semibold text-[10px]">
+                                              {act.time}
+                                            </span>
+                                          )}
+                                          {act.type && (
+                                            <span className={`px-2 py-0.5 rounded-md ${badge.bg} ${badge.text} border ${badge.border} font-semibold text-[10px]`}>
+                                              {act.type}
+                                            </span>
+                                          )}
+                                        </div>
                                       </div>
+                                      {act.reason && (
+                                        <p className="text-stone-500 text-[11px] leading-relaxed mt-0.5">
+                                          {act.reason}
+                                        </p>
+                                      )}
                                     </div>
-                                    {act.reason && (
-                                      <p className="text-stone-500 text-[11px] leading-relaxed mt-0.5">
-                                        {act.reason}
-                                      </p>
-                                    )}
-                                  </div>
-                                ))}
+                                  );
+                                })}
                               </div>
                             </div>
                           )}
 
-                          {/* Stops & Culinary */}
+                          {/* Stops & Dining */}
                           {day.stops && day.stops.length > 0 && (
                             <div>
-                              <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-2 flex items-center gap-1.5">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 mb-2 flex items-center gap-1.5">
                                 <Utensils className="w-3 h-3 text-emerald-600" />
                                 Stops & Dining
                               </div>
@@ -266,16 +344,16 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                                 {day.stops.map((stop, idx) => (
                                   <div
                                     key={idx}
-                                    className="p-2.5 rounded-lg bg-emerald-50/40 border border-emerald-100 flex items-center justify-between text-xs"
+                                    className="p-2.5 rounded-xl bg-white border border-emerald-100/90 flex items-center justify-between text-xs shadow-2xs"
                                   >
-                                    <div>
-                                      <div className="font-medium text-stone-800">{stop.place}</div>
+                                    <div className="min-w-0 pr-2">
+                                      <div className="font-semibold text-stone-800 truncate">{stop.place}</div>
                                       {stop.type && (
-                                        <span className="text-[10px] text-emerald-700">{stop.type}</span>
+                                        <span className="text-[10px] text-emerald-700 font-medium">{stop.type}</span>
                                       )}
                                     </div>
                                     {stop.time && (
-                                      <span className="text-[10px] font-medium text-stone-500 bg-white px-1.5 py-0.5 rounded border border-emerald-200/50">
+                                      <span className="text-[10px] font-semibold text-stone-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200/60 shrink-0">
                                         {stop.time}
                                       </span>
                                     )}
@@ -297,4 +375,3 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
     </div>
   );
 };
-

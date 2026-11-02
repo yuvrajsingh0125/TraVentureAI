@@ -49,3 +49,13 @@ export interface TripDetail extends TripSummary {
   tripPlan?: DayPlan[];
 }
 
+export interface Session {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  activeTripId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type WorkspaceLayout = 'split' | 'chat-only' | 'itinerary-only';
