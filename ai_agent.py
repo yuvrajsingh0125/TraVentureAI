@@ -203,7 +203,27 @@ def update_itinerary(arguments=None, **kwargs):
         return {"status": "error", "message": f"Invalid trip_id format: {trip_id}"}
 
     if operation == "add":
-        path = f"tripPlan.{int(day_number) - 1}.{array_target}"
+        day_idx = int(day_number) - 1
+        path = f"tripPlan.{day_idx}.{array_target}"
+        place_name = activity_data.get('place')
+
+        # Idempotency check: if activity already exists in this day, update rather than duplicate
+        if place_name:
+            existing = trips.find_one({
+                "_id": oid,
+                f"{path}.place": place_name
+            })
+            if existing:
+                update_fields = {}
+                for key, value in activity_data.items():
+                    update_fields[f"{path}.$[elem].{key}"] = value
+                result = trips.update_one(
+                    {"_id": oid},
+                    {"$set": update_fields},
+                    array_filters=[{"elem.place": place_name}]
+                )
+                return {"status": "success", "operation": "add (updated existing)", "place": place_name}
+
         result = trips.update_one(
             {"_id": oid},
             {"$push": {path: activity_data}}
@@ -673,6 +693,10 @@ SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help
 5. **Listing trips:** When the user asks "what trips do I have?", "show my trips", "list all trips", or asks about existing plans without naming a destination, call get_itinerary with no arguments ({}). Do NOT ask the user for a destination first.
 
 6. **Retrying failed generation:** If itinerary generation fails during outer_trip, pass the returned trip_id back to outer_trip(trip_id=...) on retry. Never create a new trip when retrying a failed generation.
+
+7. **Parallel multi-item updates:** When adding, modifying, or removing multiple activities across a trip, emit all `update_itinerary` tool calls in parallel in a single turn instead of one by one.
+
+8. **Targeted itinerary retrieval:** When the conversation context or messages indicate an active trip (e.g. via "[Active Trip Context: trip_id=...]" or clear destination name), retrieve that specific trip directly using `get_itinerary({'trip_id': ...})` or `get_itinerary({'destination': ...})`. Do NOT call `get_itinerary({})` when the relevant trip is already identified.
 
 ## Behaviour
 - Be concise. Confirm actions after they complete, not before.

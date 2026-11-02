@@ -159,3 +159,4 @@ export const SessionsSidebar: React.FC<SessionsSidebarProps> = ({
     </aside>
   );
 };
+

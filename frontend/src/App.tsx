@@ -190,7 +190,7 @@ export const App: React.FC = () => {
 
     try {
       const previousTripCount = trips.length;
-      const response = await sendChat(nextMessages);
+      const response = await sendChat(nextMessages, activeTripId);
       const assistantMessage: ChatMessage = {
         role: 'assistant',
         content: response.content,
@@ -240,6 +240,12 @@ export const App: React.FC = () => {
       );
     } finally {
       setIsLoadingChat(false);
+      // Ensure canvas is re-synced with Atlas even if client experienced socket drops
+      try {
+        await loadTrips(activeTripId || undefined);
+      } catch (e) {
+        console.warn('Post-turn canvas sync failed:', e);
+      }
     }
   };
 

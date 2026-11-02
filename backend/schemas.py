@@ -11,6 +11,7 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     messages: List[ChatMessage] = Field(..., description="List of messages in conversation history")
+    trip_id: Optional[str] = Field(None, description="Optional active trip ID for contextual retrieval/mutations")
 
 
 class ChatResponse(BaseModel):
