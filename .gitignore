@@ -13,3 +13,5 @@ graphify-out/.graphify_analysis.json
 graphify-out/.graphify_labels.json*
 graphify-out/2026-*/
 graphify-out/cache/*
+frontend/node_modules/
+frontend/dist/
