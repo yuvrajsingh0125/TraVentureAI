@@ -434,7 +434,7 @@ export const App: React.FC = () => {
       {/* Main Container */}
       <div className="flex-1 flex flex-col h-full overflow-hidden">
         {/* Top Navbar */}
-        <header className="h-14 bg-white border-b border-stone-200 px-5 flex items-center justify-between z-10 shrink-0">
+        <header className="traventure-top-nav h-14 bg-white border-b border-stone-200 px-5 flex items-center justify-between z-10 shrink-0">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -528,7 +528,7 @@ export const App: React.FC = () => {
           {/* Chat Panel */}
           {(layout === 'split' || layout === 'chat-only') && (
             <section
-              className={`h-full transition-all duration-200 ${
+              className={`traventure-chat-panel h-full transition-all duration-200 ${
                 layout === 'chat-only'
                   ? 'w-full'
                   : 'w-full md:w-[42%] lg:w-[40%] xl:w-[38%] shrink-0'
@@ -548,7 +548,7 @@ export const App: React.FC = () => {
           {/* Itinerary Canvas Panel */}
           {(layout === 'split' || layout === 'itinerary-only') && (
             <section
-              className={`h-full transition-all duration-200 ${
+              className={`traventure-itinerary-panel h-full transition-all duration-200 ${
                 layout === 'itinerary-only'
                   ? 'w-full'
                   : 'w-full md:w-[58%] lg:w-[60%] xl:w-[62%]'

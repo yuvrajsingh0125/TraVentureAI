@@ -84,3 +84,40 @@
   color: #57534e;
   font-style: italic;
 }
+
+/* Print optimization for Itinerary Travel Brief */
+@media print {
+  /* Hide non-printable app layout, sidebar, chat panel, and controls */
+  nav,
+  aside,
+  header,
+  .no-print,
+  button,
+  select,
+  .traventure-chat-panel,
+  .traventure-top-nav,
+  .traventure-sessions-sidebar {
+    display: none !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #1c1917 !important;
+    font-size: 11pt !important;
+  }
+
+  .print-full-width {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: none !important;
+    background: transparent !important;
+  }
+
+  .print-avoid-break {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+}
+
