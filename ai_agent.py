@@ -367,6 +367,20 @@ def get_directions(arguments):
     return "\n".join(lines)
 
 
+def get_weather(arguments):
+    """Retrieve current weather conditions and multi-day forecast for a destination."""
+    destination = arguments.get('destination')
+    if not destination:
+        return "Error: 'destination' parameter is required for get_weather."
+    days = arguments.get('days', 5)
+    try:
+        days = int(days) if days is not None else 5
+    except (ValueError, TypeError):
+        days = 5
+    from providers.weather import get_weather_forecast_text
+    return get_weather_forecast_text(destination=destination, days=days)
+
+
 # 2. Define a list of callable tools for the model
 registry = {
     'outer_trip':{'function':outer_trip,'schema':{
@@ -652,6 +666,30 @@ registry = {
             }
         }
     },
+    'get_weather': {
+        'function': get_weather,
+        'schema': {
+            'type': "function",
+            'function': {
+                'name': "get_weather",
+                'description': "Get live weather conditions, temperatures, and multi-day daily forecast for any destination, city, or region.",
+                'parameters': {
+                    'type': 'object',
+                    'properties': {
+                        'destination': {
+                            'type': 'string',
+                            'description': 'Destination city or region name (e.g. "Manali", "Paris", "Tokyo").'
+                        },
+                        'days': {
+                            'type': 'integer',
+                            'description': 'Number of forecast days to retrieve (1-16, default: 5).'
+                        }
+                    },
+                    'required': ['destination']
+                }
+            }
+        }
+    },
 }
 SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help users plan trips, build itineraries, discover places and hotels, and modify plans through natural conversation.
 
@@ -661,6 +699,7 @@ SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help
 - Modify an existing itinerary: add activities, remove activities, change activity details, or update top-level trip fields
 - Search for attractions, places to visit, hotels, and restaurants with real ratings and locations
 - Calculate travel directions, distance, and transit time between places
+- Check live weather and multi-day forecasts for destinations to advise on packing, clothing, activities, and optimal travel days
 
 ## Tools available
 
@@ -680,13 +719,15 @@ SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help
 
 **get_directions** — Calculate distance, estimated travel time, and route between two places.
 
+**get_weather** — Call this to get current weather conditions, temperatures, and 5-to-16 day daily forecasts for any destination. Use this when the user asks about weather, what to pack, the best time to visit, or when planning weather-sensitive outdoor activities.
+
 ## Hard rules
 
 1. **Always call get_itinerary before update_itinerary.** No exceptions. The update operations use exact string matching against the database. If you pass a name that differs even slightly from what is stored — different capitalisation, different wording — the update will silently do nothing. The only safe way to get the correct strings is to fetch them first.
 
 2. **Use the trip_id returned by get_itinerary.** Do not construct or guess the trip_id from memory or conversation context. Use the exact value returned by the tool.
 
-3. **Do not fabricate place, hotel, or route information.** Use the maps tools (`find_places`, `find_hotels`, `find_restaurants`, `find_nearby`, `get_directions`) for real ratings, addresses, links, and transit times. If the user asks for something outside your current capabilities (like real-time flight bookings or live weather), say so clearly.
+3. **Do not fabricate place, hotel, weather, or route information.** Use the maps tools (`find_places`, `find_hotels`, `find_restaurants`, `find_nearby`, `get_directions`) and weather tool (`get_weather`) for real ratings, addresses, transit times, live temperatures, and forecasts. Always consult `get_weather` when users ask about weather conditions, packing recommendations, or seasonal advice. If the user asks for something outside your current capabilities (like real-time flight bookings), say so clearly.
 
 4. **One active trip at a time.** This version of Traventure works with a single trip per conversation. Do not attempt to manage multiple trips simultaneously.
 
@@ -702,7 +743,8 @@ SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help
 - Be concise. Confirm actions after they complete, not before.
 - When an itinerary is created or updated, summarise what changed briefly.
 - When suggesting hotels, restaurants, or places, include key details like ratings and approximate locations.
-- If the user's request is ambiguous (e.g. "add something to day 2" with no specific activity), ask one clarifying question before calling any tool."""
+- If the user's request is ambiguous (e.g. "add something to day 2" with no specific activity), ask one clarifying question before calling any tool.
+- When advising on packing, clothing, or day-by-day outdoor activities, proactively consult get_weather to provide data-backed recommendations."""
 
 tools = []
 for tool in registry:
