@@ -42,11 +42,15 @@ WMO_WEATHER_CODES = {
 }
 
 
-def normalize_weather_code(code: Optional[int]) -> str:
+def normalize_weather_code(code: Optional[Any]) -> str:
     """Normalize numeric WMO weather code into a readable condition description."""
     if code is None:
         return "Unknown conditions"
-    return WMO_WEATHER_CODES.get(code, f"Condition code {code}")
+    try:
+        code_int = int(code)
+        return WMO_WEATHER_CODES.get(code_int, f"Condition code {code}")
+    except (ValueError, TypeError):
+        return f"Condition code {code}"
 
 
 def geocode_location(destination: str, timeout: float = 8.0) -> Dict[str, Any]:
@@ -54,9 +58,15 @@ def geocode_location(destination: str, timeout: float = 8.0) -> Dict[str, Any]:
     Resolve destination name into geographical coordinates via Open-Meteo Geocoding API.
     Includes comma-separated fallback for composite destination names.
     """
-    clean_query = destination.strip() if destination else ""
-    if not clean_query:
+    if not destination or not isinstance(destination, str) or not destination.strip():
         return {"error": "Destination name must be a non-empty string"}
+
+    clean_query = destination.strip()
+
+    try:
+        req_timeout = float(timeout) if timeout is not None and float(timeout) > 0 else 8.0
+    except (ValueError, TypeError):
+        req_timeout = 8.0
 
     params = {
         "name": clean_query,
@@ -66,7 +76,7 @@ def geocode_location(destination: str, timeout: float = 8.0) -> Dict[str, Any]:
     }
 
     try:
-        res = requests.get(GEOCODING_API_URL, params=params, timeout=timeout)
+        res = requests.get(GEOCODING_API_URL, params=params, timeout=req_timeout)
         if res.status_code != 200:
             return {"error": f"Geocoding service error (HTTP {res.status_code})"}
         data = res.json()
@@ -76,7 +86,7 @@ def geocode_location(destination: str, timeout: float = 8.0) -> Dict[str, Any]:
         if not results and "," in clean_query:
             fallback_query = clean_query.split(",")[0].strip()
             params["name"] = fallback_query
-            res = requests.get(GEOCODING_API_URL, params=params, timeout=timeout)
+            res = requests.get(GEOCODING_API_URL, params=params, timeout=req_timeout)
             if res.status_code == 200:
                 results = res.json().get("results")
 
@@ -93,7 +103,7 @@ def geocode_location(destination: str, timeout: float = 8.0) -> Dict[str, Any]:
             "timezone": top.get("timezone", "auto")
         }
     except requests.exceptions.Timeout:
-        return {"error": f"Geocoding request timed out after {timeout} seconds"}
+        return {"error": f"Geocoding request timed out after {req_timeout} seconds"}
     except requests.exceptions.RequestException as e:
         return {"error": f"Geocoding network request failed: {str(e)}"}
     except Exception as e:
@@ -111,22 +121,39 @@ def fetch_forecast(
     Fetch current and multi-day daily weather forecast from Open-Meteo Forecast API.
     Clamps forecast days between 1 and 16.
     """
-    clamped_days = min(max(int(days), 1), 16)
+    try:
+        lat = float(latitude)
+        lon = float(longitude)
+    except (ValueError, TypeError):
+        return {"error": "Invalid latitude or longitude coordinates"}
+
+    try:
+        clamped_days = min(max(int(days), 1), 16) if days is not None else 5
+    except (ValueError, TypeError):
+        clamped_days = 5
+
+    clean_tz = timezone if isinstance(timezone, str) and timezone.strip() else "auto"
+
+    try:
+        req_timeout = float(timeout) if timeout is not None and float(timeout) > 0 else 8.0
+    except (ValueError, TypeError):
+        req_timeout = 8.0
+
     params = {
-        "latitude": latitude,
-        "longitude": longitude,
+        "latitude": lat,
+        "longitude": lon,
         "current": "temperature_2m,relative_humidity_2m,weather_code",
         "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-        "timezone": timezone or "auto",
+        "timezone": clean_tz,
         "forecast_days": clamped_days
     }
     try:
-        res = requests.get(FORECAST_API_URL, params=params, timeout=timeout)
+        res = requests.get(FORECAST_API_URL, params=params, timeout=req_timeout)
         if res.status_code != 200:
             return {"error": f"Forecast service error (HTTP {res.status_code})"}
         return res.json()
     except requests.exceptions.Timeout:
-        return {"error": f"Forecast request timed out after {timeout} seconds"}
+        return {"error": f"Forecast request timed out after {req_timeout} seconds"}
     except requests.exceptions.RequestException as e:
         return {"error": f"Forecast network request failed: {str(e)}"}
     except Exception as e:
@@ -150,8 +177,8 @@ def get_weather_data(destination: str, days: int = 5) -> Dict[str, Any]:
     if "error" in fc:
         return fc
 
-    current = fc.get("current", {})
-    daily = fc.get("daily", {})
+    current = fc.get("current") or {}
+    daily = fc.get("daily") or {}
 
     current_code = current.get("weather_code")
     current_norm = {
@@ -162,11 +189,11 @@ def get_weather_data(destination: str, days: int = 5) -> Dict[str, Any]:
     }
 
     daily_norm = []
-    dates = daily.get("time", [])
-    codes = daily.get("weather_code", [])
-    max_temps = daily.get("temperature_2m_max", [])
-    min_temps = daily.get("temperature_2m_min", [])
-    precip_probs = daily.get("precipitation_probability_max", [])
+    dates = daily.get("time") or []
+    codes = daily.get("weather_code") or []
+    max_temps = daily.get("temperature_2m_max") or []
+    min_temps = daily.get("temperature_2m_min") or []
+    precip_probs = daily.get("precipitation_probability_max") or []
 
     for i in range(len(dates)):
         code = codes[i] if i < len(codes) else None
@@ -190,12 +217,14 @@ def get_weather_forecast_text(destination: str, days: int = 5) -> str:
     Format weather data into concise, structured plain text for the AI agent.
     """
     data = get_weather_data(destination, days=days)
+    if not isinstance(data, dict):
+        return "Weather information unavailable: unexpected response"
     if "error" in data:
         return f"Weather information unavailable: {data['error']}"
 
-    loc = data["location"]
-    curr = data["current"]
-    daily_items = data.get("daily", [])
+    loc = data.get("location") or {}
+    curr = data.get("current") or {}
+    daily_items = data.get("daily") or []
 
     country_str = f", {loc['country']}" if loc.get("country") else ""
     lines = [

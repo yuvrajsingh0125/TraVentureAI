@@ -25,7 +25,7 @@ from providers.weather import (
     get_weather_forecast_text,
     normalize_weather_code,
 )
-from ai_agent import registry, get_weather
+from ai_agent import registry, get_weather, SYSTEM_PROMPT
 
 
 class TestLiveWeatherRetrieval(unittest.TestCase):
@@ -277,6 +277,31 @@ class TestWeatherErrorHandling(unittest.TestCase):
         self.assertIn("error", fc)
         self.assertIn("HTTP 500", fc["error"])
 
+    def test_non_string_destination_types_geocode(self):
+        """Verify geocode_location gracefully rejects non-string destinations with error dict."""
+        invalid_types = [12345, 12.34, ["Tokyo"], {"city": "Tokyo"}, True, None]
+        for bad_dest in invalid_types:
+            with self.subTest(destination=bad_dest):
+                res = geocode_location(bad_dest)
+                self.assertIsInstance(res, dict)
+                self.assertIn("error", res)
+                self.assertTrue(
+                    "non-empty string" in res["error"].lower() or "string" in res["error"].lower(),
+                    f"Expected string error message for input {bad_dest!r}, got: {res.get('error')}",
+                )
+
+    def test_non_string_destination_types_forecast_text(self):
+        """Verify get_weather_forecast_text gracefully rejects non-string destinations."""
+        invalid_types = [12345, 12.34, ["Tokyo"], {"city": "Tokyo"}, True, None]
+        for bad_dest in invalid_types:
+            with self.subTest(destination=bad_dest):
+                text = get_weather_forecast_text(bad_dest)
+                self.assertIsInstance(text, str)
+                self.assertTrue(
+                    text.startswith("Weather information unavailable:"),
+                    f"Expected unavailable prefix for input {bad_dest!r}, got: {text}",
+                )
+
 
 class TestAIAgentToolRegistryIntegration(unittest.TestCase):
     """
@@ -339,6 +364,81 @@ class TestAIAgentToolRegistryIntegration(unittest.TestCase):
 
         self.assertIsInstance(result, str)
         self.assertTrue(result.startswith("Weather information unavailable:"))
+
+    def test_invoke_registry_tool_function_integer_destination(self):
+        """Verify invoking tool with integer destination returns error string without exception."""
+        func = registry["get_weather"]["function"]
+        result = func({"destination": 12345})
+
+        self.assertIsInstance(result, str)
+        self.assertTrue(
+            "error" in result.lower() or "required" in result.lower() or "string" in result.lower(),
+            f"Expected error message for integer destination, got: {result}",
+        )
+
+    def test_invoke_registry_tool_function_list_destination(self):
+        """Verify invoking tool with list destination returns error string without exception."""
+        func = registry["get_weather"]["function"]
+        result = func({"destination": ["Tokyo"]})
+
+        self.assertIsInstance(result, str)
+        self.assertTrue(
+            "error" in result.lower() or "required" in result.lower() or "string" in result.lower(),
+            f"Expected error message for list destination, got: {result}",
+        )
+
+    def test_invoke_registry_tool_function_dict_destination(self):
+        """Verify invoking tool with dict destination returns error string without exception."""
+        func = registry["get_weather"]["function"]
+        result = func({"destination": {"city": "Tokyo"}})
+
+        self.assertIsInstance(result, str)
+        self.assertTrue(
+            "error" in result.lower() or "required" in result.lower() or "string" in result.lower(),
+            f"Expected error message for dict destination, got: {result}",
+        )
+
+    def test_invoke_registry_tool_function_boolean_destination(self):
+        """Verify invoking tool with boolean destination returns error string without exception."""
+        func = registry["get_weather"]["function"]
+        result = func({"destination": True})
+
+        self.assertIsInstance(result, str)
+        self.assertTrue(
+            "error" in result.lower() or "required" in result.lower() or "string" in result.lower(),
+            f"Expected error message for boolean destination, got: {result}",
+        )
+
+    def test_invoke_registry_tool_function_none_arguments(self):
+        """Verify invoking tool with None arguments returns error string without exception."""
+        func = registry["get_weather"]["function"]
+        result = func(None)
+
+        self.assertIsInstance(result, str)
+        self.assertTrue(
+            "error" in result.lower() or "required" in result.lower() or "argument" in result.lower(),
+            f"Expected error message for None arguments, got: {result}",
+        )
+
+    def test_system_prompt_get_weather_sections(self):
+        """Verify SYSTEM_PROMPT contains get_weather in all required sections."""
+        sections = {
+            s.split("\n")[0].strip(): "\n".join(s.split("\n")[1:])
+            for s in SYSTEM_PROMPT.split("## ")
+            if s.strip()
+        }
+        required_sections = ["What you can do", "Tools available", "Hard rules", "Behaviour"]
+        for section in required_sections:
+            self.assertIn(
+                section,
+                sections,
+                f"Required section '{section}' not found in SYSTEM_PROMPT",
+            )
+            self.assertIn(
+                "get_weather",
+                sections[section],
+                f"Tool name 'get_weather' missing from section '{section}' of SYSTEM_PROMPT",
+            )
 
 
 if __name__ == "__main__":

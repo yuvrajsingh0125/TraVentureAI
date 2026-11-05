@@ -369,16 +369,21 @@ def get_directions(arguments):
 
 def get_weather(arguments):
     """Retrieve current weather conditions and multi-day forecast for a destination."""
+    if not isinstance(arguments, dict):
+        return "Error: arguments must be a dictionary with a 'destination' key."
     destination = arguments.get('destination')
-    if not destination:
-        return "Error: 'destination' parameter is required for get_weather."
+    if not destination or not isinstance(destination, str) or not destination.strip():
+        return "Error: 'destination' parameter is required and must be a non-empty string for get_weather."
     days = arguments.get('days', 5)
     try:
         days = int(days) if days is not None else 5
     except (ValueError, TypeError):
         days = 5
-    from providers.weather import get_weather_forecast_text
-    return get_weather_forecast_text(destination=destination, days=days)
+    try:
+        from providers.weather import get_weather_forecast_text
+        return get_weather_forecast_text(destination=destination.strip(), days=days)
+    except Exception as e:
+        return f"Error retrieving weather for '{destination}': {str(e)}"
 
 
 # 2. Define a list of callable tools for the model
@@ -699,7 +704,7 @@ SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help
 - Modify an existing itinerary: add activities, remove activities, change activity details, or update top-level trip fields
 - Search for attractions, places to visit, hotels, and restaurants with real ratings and locations
 - Calculate travel directions, distance, and transit time between places
-- Check live weather and multi-day forecasts for destinations to advise on packing, clothing, activities, and optimal travel days
+- Check live weather and multi-day forecasts using get_weather for destinations to advise on packing, clothing, activities, and optimal travel days
 
 ## Tools available
 
@@ -828,7 +833,10 @@ def agentic_task(input_list):
                     print(f"[LOG]Tool name: {tool_name}, Tool arguments: {tool_arguments}")
 
                     if tool_name in registry:
-                        tool_result = registry[tool_name]['function'](tool_arguments)
+                        try:
+                            tool_result = registry[tool_name]['function'](tool_arguments)
+                        except Exception as e:
+                            tool_result = f"Error executing tool '{tool_name}': {str(e)}"
                     else:
                         tool_result = f"Error: Tool '{tool_name}' not found."
 
