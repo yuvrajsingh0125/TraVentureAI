@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { SessionsSidebar } from './components/SessionsSidebar';
 import { ChatPanel } from './components/ChatPanel';
 import { ItineraryPanel } from './components/ItineraryPanel';
-import { sendChat, fetchTrips, fetchTripDetail } from './api';
+import { sendChat, fetchTrips, fetchTripDetail, deleteTrip } from './api';
 import type { ChatMessage, Session, TripDetail, TripSummary, WorkspaceLayout } from './types';
 import { 
   Columns2, 
@@ -122,6 +122,46 @@ export const App: React.FC = () => {
       setIsLoadingTrips(false);
     }
   }, [activeTripId, selectTrip]);
+
+  // Delete trip handler with adjacent reselection and session hygiene
+  const handleDeleteTrip = useCallback(
+    async (tripId: string) => {
+      await deleteTrip(tripId);
+
+      const remainingTrips = trips.filter((t) => t._id !== tripId);
+      setTrips(remainingTrips);
+
+      let nextActiveTripId: string | null = null;
+
+      if (activeTripId === tripId) {
+        if (remainingTrips.length > 0) {
+          const deletedIndex = trips.findIndex((t) => t._id === tripId);
+          const nextIndex = Math.min(Math.max(0, deletedIndex), remainingTrips.length - 1);
+          nextActiveTripId = remainingTrips[nextIndex]._id;
+          await selectTrip(nextActiveTripId);
+        } else {
+          setActiveTrip(null);
+          setActiveTripId(null);
+        }
+      } else {
+        nextActiveTripId = activeTripId;
+      }
+
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.activeTripId === tripId) {
+            return {
+              ...s,
+              activeTripId: s.id === activeSessionId ? nextActiveTripId : null,
+              updatedAt: new Date().toISOString(),
+            };
+          }
+          return s;
+        })
+      );
+    },
+    [activeTripId, activeSessionId, selectTrip, trips]
+  );
 
   // Initial load
   useEffect(() => {
@@ -383,6 +423,7 @@ export const App: React.FC = () => {
                 }
                 onSelectTrip={selectTrip}
                 onRefresh={() => loadTrips(activeTripId || undefined)}
+                onDeleteTrip={handleDeleteTrip}
               />
             </section>
           )}

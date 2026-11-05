@@ -14,7 +14,10 @@ import {
   Compass,
   ChevronsUpDown,
   Maximize2,
-  Minimize2
+  Minimize2,
+  Trash2,
+  AlertTriangle,
+  X
 } from 'lucide-react';
 import type { TripDetail, TripSummary } from '../types';
 
@@ -28,6 +31,7 @@ interface ItineraryPanelProps {
   onToggleExpandFull?: () => void;
   onSelectTrip: (id: string) => Promise<void>;
   onRefresh: () => Promise<void>;
+  onDeleteTrip: (tripId: string) => Promise<void> | void;
 }
 
 // Color badges for activity types
@@ -60,8 +64,12 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
   onToggleExpandFull,
   onSelectTrip,
   onRefresh,
+  onDeleteTrip,
 }) => {
   const [expandedDays, setExpandedDays] = useState<Record<number, boolean>>({});
+  const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
+  const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const toggleDay = (dayNum: number) => {
     setExpandedDays((prev) => ({
@@ -117,6 +125,22 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
               </select>
               <ChevronsUpDown className="w-3.5 h-3.5 text-stone-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
+          )}
+
+          {activeTripId && (
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteError(null);
+                setShowDeleteModal(true);
+              }}
+              disabled={isLoadingTrips || isLoadingDetail || isDeleting}
+              className="p-1.5 rounded-lg border border-stone-200 hover:border-rose-300 hover:bg-rose-50 text-stone-500 hover:text-rose-600 transition-colors cursor-pointer disabled:opacity-50"
+              title="Delete Active Itinerary"
+              aria-label="Delete Active Itinerary"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
           )}
 
           <button
@@ -372,6 +396,103 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* Delete Trip Confirmation Modal */}
+      {showDeleteModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/40 backdrop-blur-xs animate-in fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-dialog-title"
+          onClick={() => !isDeleting && setShowDeleteModal(false)}
+        >
+          <div
+            className="bg-white border border-stone-200 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="delete-dialog-title" className="text-sm font-bold text-stone-900">
+                    Delete Itinerary
+                  </h3>
+                  <p className="text-xs text-stone-500">
+                    This action cannot be undone.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isDeleting && setShowDeleteModal(false)}
+                disabled={isDeleting}
+                className="text-stone-400 hover:text-stone-600 p-1 rounded-lg hover:bg-stone-100 transition-colors disabled:opacity-50 cursor-pointer"
+                aria-label="Close dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="text-xs text-stone-600 leading-relaxed bg-stone-50 p-3.5 rounded-xl border border-stone-100">
+              Are you sure you want to permanently delete{' '}
+              <span className="font-bold text-stone-900">
+                "{activeTrip?.title || 'this itinerary'}"
+              </span>
+              ? This will remove the itinerary and all scheduled days from Atlas.
+            </div>
+
+            {deleteError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{deleteError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowDeleteModal(false)}
+                disabled={isDeleting}
+                className="px-3.5 py-2 text-xs font-semibold text-stone-700 hover:text-stone-900 bg-stone-100 hover:bg-stone-200/80 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!activeTripId || !onDeleteTrip) return;
+                  setIsDeleting(true);
+                  setDeleteError(null);
+                  try {
+                    await onDeleteTrip(activeTripId);
+                    setShowDeleteModal(false);
+                  } catch (err) {
+                    setDeleteError(err instanceof Error ? err.message : 'Failed to delete trip');
+                  } finally {
+                    setIsDeleting(false);
+                  }
+                }}
+                disabled={isDeleting}
+                className="px-3.5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+              >
+                {isDeleting ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Trip</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

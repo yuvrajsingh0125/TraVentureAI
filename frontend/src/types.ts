@@ -49,6 +49,12 @@ export interface TripDetail extends TripSummary {
   tripPlan?: DayPlan[];
 }
 
+export interface DeleteTripResponse {
+  status: string;
+  message: string;
+  deleted_id: string;
+}
+
 export interface Session {
   id: string;
   title: string;

@@ -1,6 +1,7 @@
 from datetime import datetime
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException
+from backend.schemas import TripDeleteResponse
 from databases import db
 
 router = APIRouter(prefix="/api/trips", tags=["trips"])
@@ -62,4 +63,33 @@ def get_trip_detail(trip_id: str):
         raise HTTPException(status_code=404, detail="Trip not found")
 
     return _serialize_trip(doc, include_plan=True)
+
+
+@router.delete("/{trip_id}", response_model=TripDeleteResponse)
+def delete_trip(trip_id: str):
+    """
+    Delete a trip by its 24-character hexadecimal ObjectId.
+    Validates ObjectId format, removes trip document from MongoDB Atlas 'trips' collection,
+    and nullifies dangling references in sessions.
+    """
+    if not ObjectId.is_valid(trip_id):
+        raise HTTPException(status_code=400, detail="Invalid trip_id format")
+
+    result = db['trips'].delete_one({"_id": ObjectId(trip_id)})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Trip not found")
+
+    try:
+        db['sessions'].update_many(
+            {"activeTripId": trip_id},
+            {"$set": {"activeTripId": None}}
+        )
+    except Exception:
+        pass
+
+    return {
+        "status": "ok",
+        "message": f"Trip {trip_id} deleted successfully",
+        "deleted_id": trip_id,
+    }
 
