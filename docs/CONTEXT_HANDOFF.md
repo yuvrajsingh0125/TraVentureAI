@@ -214,24 +214,51 @@ trip
 
 ---
 
-## Next Session — Start Here
+### Milestone 4: Interactive Map Canvas (Completed and Tested)
+- **Backend Geocoding Service (`backend/routers/geocode.py`)**:
+  - Built multi-tiered geocoding engine with in-memory caching (`_GEOCODE_CACHE`).
+  - Tier 1: Exact lookup via OpenStreetMap Nominatim with `User-Agent`.
+  - Tier 2: Destination-level geocoding via Open-Meteo.
+  - Tier 3: Deterministic radial dispersion around destination coordinates so non-geocoded places still render distinct, visible pins.
+  - Endpoints: `GET /api/geocode` (single place) and `POST /api/geocode/batch` (bulk resolution for full itineraries).
+  - Verified with 6 automated tests in `tests/test_geocode_api.py`.
+- **Frontend Map Engine (`frontend/src/components/MapCanvas.tsx` & `ItineraryPanel.tsx`)**:
+  - Integrated Leaflet with zero-cost OpenStreetMap tiles and custom HTML `divIcon` pins (bypassing Vite PNG asset bugs).
+  - Thematic day badge colors (Day 1: Amber, Day 2: Indigo, Day 3: Emerald, Day 4: Rose, Day 5: Purple, Day 6+: Cyan).
+  - Chronological route polylines connecting activities per day.
+  - Interactive popup tooltips with day/time badges, place names, types, descriptions, and one-click Google Maps directions.
+  - Day filter pills: `All Days`, `Day 1`, `Day 2`... with place counters and zoom-to-fit auto-bounds.
+  - Integrated view mode toggle `[Timeline] | [Map]` into `ItineraryPanel.tsx`.
 
-### Immediate Goals: Complete Milestone 4 & Milestone 5
+---
 
-#### Milestone 4: Interactive Map Canvas (`MapCanvas.tsx` with Leaflet)
-- Install `leaflet`, `react-leaflet`, `@types/leaflet` in `frontend/`.
-- Create `frontend/src/components/MapCanvas.tsx`:
-  - Centered on the active trip's destination coordinates (via Open-Meteo or Google Places geocoding).
-  - Numbered pin markers for each day's activities and stops with custom day badges (D1, D2).
-  - Clickable marker popups showing place name, time, activity type, and description.
-- Add a view switcher tab in `ItineraryPanel.tsx`:
-  - `[Timeline View]` | `[Interactive Map]`.
+### Milestone 5: Itinerary Export & Polish (Completed and Tested)
+- **Markdown Export (`.md`)**:
+  - Implemented `generateMarkdownItinerary` in `ItineraryPanel.tsx`.
+  - Downloads structured markdown briefs with trip metadata, overview, and formatted day-by-day activities and dining.
+- **Printable Travel Brief (`@media print`)**:
+  - Added print stylesheet in `frontend/src/index.css`.
+  - Hides non-printable UI chrome (sidebar, chat panel, buttons, headers) during print.
+  - Formats clean, high-contrast, page-break-avoiding travel summary for paper and PDF export via `window.print()`.
+- **UI Hardening & Polish**:
+  - Strict anti-slop styling matching editorial stone/amber design language.
+  - Full TypeScript validation across React 19 codebase with zero build warnings.
 
-#### Milestone 5: Itinerary Export & Polish
-- Add an **Export Itinerary** action in `ItineraryPanel.tsx`:
-  - Option 1: Download clean formatted Markdown (`.md`) trip summary.
-  - Option 2: Print-ready layout triggering `window.print()` for PDF export.
-- Run end-to-end smoke test across all 9 tools and frontend workflows.
+---
+
+## Current Platform Status & Verification
+
+All 5 Core Milestones are fully implemented, integrated, and verified:
+1. **Weather Intelligence Provider & Tool (`get_weather`)**: Passed (27 unit tests + stress tests)
+2. **Trip Deletion Lifecycle (`DELETE /api/trips/{id}`)**: Passed (MongoDB deletion + UI confirmation)
+3. **Server-Side Session Persistence (`/api/sessions`)**: Passed (Atlas collection + auto-sync)
+4. **Interactive Map Canvas (`MapCanvas.tsx` & `/api/geocode`)**: Passed (Leaflet + Nominatim + 6 tests)
+5. **Itinerary Export & Polish (Markdown + Print)**: Passed (Full Vite build passing in 1.47s)
+
+### Test Verification Baseline
+- **Automated Tests**: 47/47 PASSED (`python -m unittest tests/test_weather_unit.py tests/test_trips_api.py tests/test_sessions_api.py tests/test_geocode_api.py`)
+- **Frontend Production Build**: PASSED (`cd frontend && npm run build` -> 0 errors)
+
 
 ---
 

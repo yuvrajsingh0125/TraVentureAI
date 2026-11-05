@@ -120,10 +120,10 @@
     "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
   },
   "backend/main.py": {
-    "mtime": 1793903821.5639913,
-    "seen": 1793904293.0414274,
-    "ast_hash": "1e85c7ffc55138bf8baccd51dd8e9f05",
-    "semantic_hash": "1e85c7ffc55138bf8baccd51dd8e9f05"
+    "mtime": 1793905593.8113513,
+    "seen": 1793906089.953415,
+    "ast_hash": "7904f622d91d725332b0853969bc31b4",
+    "semantic_hash": "7904f622d91d725332b0853969bc31b4"
   },
   "backend/routers/__init__.py": {
     "mtime": 1793294740.770397,
@@ -138,10 +138,10 @@
     "semantic_hash": "264aeffeea42b97d2a156e9cf741ed1d"
   },
   "backend/schemas.py": {
-    "mtime": 1793903803.8616755,
-    "seen": 1793904293.0432446,
-    "ast_hash": "548fea0dcc5037df2a16dd12f654c3bc",
-    "semantic_hash": "548fea0dcc5037df2a16dd12f654c3bc"
+    "mtime": 1793905562.473743,
+    "seen": 1793906089.9571579,
+    "ast_hash": "34cd2016de47cd9b31a7ee2510ec233a",
+    "semantic_hash": "34cd2016de47cd9b31a7ee2510ec233a"
   },
   "backend/routers/trips.py": {
     "mtime": 1793902138.3514035,
@@ -162,22 +162,22 @@
     "semantic_hash": "0355276bc79439afe3c53e3a2470ca1e"
   },
   "frontend/package.json": {
-    "mtime": 1793610245.931404,
-    "seen": 1793896312.1546555,
-    "ast_hash": "4156dd4529a5254f444b7bd57caa4950",
-    "semantic_hash": "4156dd4529a5254f444b7bd57caa4950"
+    "mtime": 1793905410.1953576,
+    "seen": 1793906089.9596984,
+    "ast_hash": "990b4f8b5ee4e6446b72216785b9e366",
+    "semantic_hash": "990b4f8b5ee4e6446b72216785b9e366"
   },
   "frontend/src/App.tsx": {
-    "mtime": 1793904043.503702,
-    "seen": 1793904293.045742,
-    "ast_hash": "7f090ec8b8ee4adbb902f4a128952be7",
-    "semantic_hash": "7f090ec8b8ee4adbb902f4a128952be7"
+    "mtime": 1793905930.2248805,
+    "seen": 1793906089.9597025,
+    "ast_hash": "151fb87492bd4fd50b0c6310d55e523b",
+    "semantic_hash": "151fb87492bd4fd50b0c6310d55e523b"
   },
   "frontend/src/api.ts": {
-    "mtime": 1793903867.361693,
-    "seen": 1793904293.0457454,
-    "ast_hash": "67340ff759d11e0029a6981c95904b46",
-    "semantic_hash": "67340ff759d11e0029a6981c95904b46"
+    "mtime": 1793905671.334244,
+    "seen": 1793906089.9597063,
+    "ast_hash": "10249d0d22b081b8fcc77c3b67ac0d31",
+    "semantic_hash": "10249d0d22b081b8fcc77c3b67ac0d31"
   },
   "frontend/src/components/ChatPanel.tsx": {
     "mtime": 1793611093.8126287,
@@ -186,10 +186,10 @@
     "semantic_hash": "7f31cc569c8428796c9e63443b348603"
   },
   "frontend/src/components/ItineraryPanel.tsx": {
-    "mtime": 1793902307.8269665,
-    "seen": 1793903337.2947495,
-    "ast_hash": "4cdf923aff6f60c228dc8e4c9343501d",
-    "semantic_hash": "4cdf923aff6f60c228dc8e4c9343501d"
+    "mtime": 1793905904.3967373,
+    "seen": 1793906089.960666,
+    "ast_hash": "64cb3763188781666850744072e03f0a",
+    "semantic_hash": "64cb3763188781666850744072e03f0a"
   },
   "frontend/src/components/SessionsSidebar.tsx": {
     "mtime": 1793902735.8691425,
@@ -204,10 +204,10 @@
     "semantic_hash": "787e5a07efeb2bf6209d5937195f2f68"
   },
   "frontend/src/types.ts": {
-    "mtime": 1793904004.3880057,
-    "seen": 1793904293.0481603,
-    "ast_hash": "1b206f9de03bb631873a9e1ce3694cdb",
-    "semantic_hash": "1b206f9de03bb631873a9e1ce3694cdb"
+    "mtime": 1793905647.501936,
+    "seen": 1793906089.962368,
+    "ast_hash": "20d5127e5c66c61a22131a0bc9538b70",
+    "semantic_hash": "20d5127e5c66c61a22131a0bc9538b70"
   },
   "frontend/tsconfig.app.json": {
     "mtime": 1793608503.0187137,
@@ -280,5 +280,23 @@
     "seen": 1793905241.712854,
     "ast_hash": "51fd45f246d20fa476f6253030944b5c",
     "semantic_hash": "51fd45f246d20fa476f6253030944b5c"
+  },
+  "backend/routers/geocode.py": {
+    "mtime": 1793905577.7391174,
+    "seen": 1793906089.9551725,
+    "ast_hash": "c8f482eb2498579e17aaa400adaac340",
+    "semantic_hash": "c8f482eb2498579e17aaa400adaac340"
+  },
+  "frontend/src/components/MapCanvas.tsx": {
+    "mtime": 1793905722.3262413,
+    "seen": 1793906089.9606702,
+    "ast_hash": "42252778e0e3195265a818bc585dc820",
+    "semantic_hash": "42252778e0e3195265a818bc585dc820"
+  },
+  "tests/test_geocode_api.py": {
+    "mtime": 1793905612.7577426,
+    "seen": 1793906089.9702094,
+    "ast_hash": "f2979753458d851e9a6ff1e05c5cce5e",
+    "semantic_hash": "f2979753458d851e9a6ff1e05c5cce5e"
   }
 }
