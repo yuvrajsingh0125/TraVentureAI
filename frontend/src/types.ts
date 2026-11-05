@@ -73,4 +73,17 @@ export interface Session {
   updatedAt: string;
 }
 
+export interface GeocodeResult {
+  lat: number;
+  lng: number;
+  name?: string;
+  source: 'nominatim' | 'open-meteo' | 'destination_approx' | string;
+}
+
+export interface GeocodeBatchResponse {
+  results: Record<string, GeocodeResult | null>;
+  destination_coords?: GeocodeResult | null;
+}
+
 export type WorkspaceLayout = 'split' | 'chat-only' | 'itinerary-only';
+

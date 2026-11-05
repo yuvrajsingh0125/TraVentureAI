@@ -6,6 +6,7 @@ import type {
   DeleteTripResponse,
   Session,
   DeleteSessionResponse,
+  GeocodeBatchResponse,
 } from './types';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
@@ -138,4 +139,17 @@ export async function deleteSession(id: string): Promise<DeleteSessionResponse> 
   }
   return res.json();
 }
+
+export async function batchGeocode(places: string[], destination?: string): Promise<GeocodeBatchResponse> {
+  const res = await fetch(`${API_BASE}/api/geocode/batch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ places, destination }),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to batch geocode (${res.status})`);
+  }
+  return res.json();
+}
+
 

@@ -42,3 +42,21 @@ class SessionDeleteResponse(BaseModel):
     deleted_id: str = Field(..., description="The deleted session ID")
 
 
+class GeocodeResult(BaseModel):
+    lat: float = Field(..., description="Latitude coordinate")
+    lng: float = Field(..., description="Longitude coordinate")
+    name: Optional[str] = Field(None, description="Matched display name or formatted address")
+    source: str = Field(default="nominatim", description="Resolution source (nominatim, open-meteo, destination_approx)")
+
+
+class GeocodeBatchRequest(BaseModel):
+    places: List[str] = Field(..., description="List of place or attraction names to geocode")
+    destination: Optional[str] = Field(None, description="Optional city or destination area context")
+
+
+class GeocodeBatchResponse(BaseModel):
+    results: Dict[str, Optional[GeocodeResult]] = Field(..., description="Mapping of place names to coordinates")
+    destination_coords: Optional[GeocodeResult] = Field(None, description="Coordinates for the central destination")
+
+
+
