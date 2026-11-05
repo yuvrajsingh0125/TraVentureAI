@@ -166,16 +166,72 @@ trip
 
 ---
 
+### React Frontend Workspace & Anti-Slop UI (Completed and Tested)
+- **Tech Stack**: Vite + React 19 + TypeScript + Tailwind CSS v4 + Lucide React (`frontend/`).
+- **Two-Panel Architecture (`frontend/src/App.tsx`)**:
+  - **Left Pane (`ChatPanel.tsx`)**: Real-time conversation stream, quick-prompt action pills, elapsed-time spinner, and rich `react-markdown` formatting (bold headers, bullet points, clean lists).
+  - **Right Pane (`ItineraryPanel.tsx`)**: Dynamic itinerary canvas synced with Atlas via `GET /api/trips` and `GET /api/trips/{id}`. Features day-by-day accordion schedule, color-coded activity pills (cultural, nature, dining, shopping), and metric cards (duration, budget, created date).
+  - **Collapsible Sessions Drawer (`SessionsSidebar.tsx`)**: Collapsible navigation rail with `+ New Trip Chat`, session list, and date tags.
+  - **Focus Controls**: Toggle between Split View, Chat Focus, and Canvas Focus.
+- **Active Trip Context Injection**: Frontend passes `activeTripId` in `POST /api/chat` payload. Backend injects `[Active Trip Context: trip_id=...]` into the latest user message, eliminating exploratory full-database scans on mutations.
+- **Idempotency & Deduplication in `update_itinerary`**: Checks for existing place names in the target day before pushing, preventing duplicate entries on client retries.
+- **Proxy Resilience**: Configured Vite proxy with 3-minute timeouts (`timeout: 180000`, `proxyTimeout: 180000`) and added post-turn canvas re-sync in `App.tsx` `finally` block to withstand socket drops.
+
+---
+
+### Milestone 1: Weather Intelligence Provider & Agent Tool (Completed and Tested)
+- **Provider (`providers/weather.py`)**:
+  - Integrated Open-Meteo Geocoding (`/v1/search`) and Forecast (`/v1/forecast`) APIs (zero API key, zero billing).
+  - Comprehensive WMO weather condition code normalization (`Clear sky`, `Moderate snowfall`, `Thunderstorm`, etc.).
+  - Added network retry loops with backoff to handle transient local Wi-Fi / DNS resolution blips.
+- **Agent Integration (`ai_agent.py`)**:
+  - Registered `get_weather` tool with parameter validation (`destination`, optional `days`).
+  - Updated `SYSTEM_PROMPT` with guidelines to consult weather data when advising on packing, trip timing, or rainy-day alternatives.
+- **Verification**: 27 automated unit and edge-case tests in `tests/test_weather_unit.py` passing with 100% compliance.
+
+---
+
+### Milestone 2: Trip Deletion Lifecycle (Completed and Tested)
+- **Backend Endpoint (`backend/routers/trips.py`)**:
+  - Added `DELETE /api/trips/{trip_id}` with ObjectId validation, 404 handling, and MongoDB Atlas document deletion.
+- **Frontend UI & State (`frontend/src/`)**:
+  - Added delete button with safety confirmation modal to `ItineraryPanel.tsx`.
+  - Added `deleteTrip` client method in `api.ts`.
+  - Added automatic active trip fallback and canvas clearing in `App.tsx`.
+- **Verification**: Tested with `tests/test_trips_api.py` confirming successful deletions and 404 boundaries; frontend build passes cleanly.
+
+---
+
+### Milestone 3: Server-Side Session Persistence (Completed and Tested)
+- **Backend Architecture (`backend/routers/sessions.py` & `schemas.py`)**:
+  - Created `sessions` collection in MongoDB Atlas `traventureai`.
+  - Endpoints: `GET /api/sessions` (list sorted by updated_at desc), `POST /api/sessions` (upsert session with messages and activeTripId), `DELETE /api/sessions/{session_id}`.
+  - Registered `/api/sessions` router in `backend/main.py`.
+- **Frontend Dual-Layer State (`frontend/src/`)**:
+  - Updated `api.ts` with `fetchSessions`, `saveSession`, and `deleteSession`.
+  - Updated `App.tsx` to hydrate sessions from MongoDB Atlas on load, keeping conversations persistent across browser reloads, with automatic fallback.
+- **Verification**: 41+ automated tests across weather, trip deletion, and sessions passing; Vite build passing with 0 errors.
+
+---
+
 ## Next Session — Start Here
 
-### Immediate Task: Scaffold & Build React Web Frontend (`frontend/`)
+### Immediate Goals: Complete Milestone 4 & Milestone 5
 
-**Goal:** Build the React web frontend connected to the verified FastAPI backend.
-- Initialize Vite + React with Tailwind CSS in `frontend/`.
-- Build the **Split-Screen Trip Workspace**:
-  - Left pane: Chat interface connected to `POST /api/chat`.
-  - Right pane: Visual day-by-day itinerary view pulling from `GET /api/trips/{trip_id}`.
-- Add interactive Map component (Leaflet / MapLibre) for route and place visualization.
+#### Milestone 4: Interactive Map Canvas (`MapCanvas.tsx` with Leaflet)
+- Install `leaflet`, `react-leaflet`, `@types/leaflet` in `frontend/`.
+- Create `frontend/src/components/MapCanvas.tsx`:
+  - Centered on the active trip's destination coordinates (via Open-Meteo or Google Places geocoding).
+  - Numbered pin markers for each day's activities and stops with custom day badges (D1, D2).
+  - Clickable marker popups showing place name, time, activity type, and description.
+- Add a view switcher tab in `ItineraryPanel.tsx`:
+  - `[Timeline View]` | `[Interactive Map]`.
+
+#### Milestone 5: Itinerary Export & Polish
+- Add an **Export Itinerary** action in `ItineraryPanel.tsx`:
+  - Option 1: Download clean formatted Markdown (`.md`) trip summary.
+  - Option 2: Print-ready layout triggering `window.print()` for PDF export.
+- Run end-to-end smoke test across all 9 tools and frontend workflows.
 
 ---
 

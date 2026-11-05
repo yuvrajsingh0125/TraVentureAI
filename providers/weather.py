@@ -3,6 +3,7 @@ Weather provider integrating Open-Meteo Geocoding and Forecast APIs.
 Provides coordinate resolution, multi-day weather forecasting, and WMO condition normalization.
 """
 from typing import Any, Dict, Optional
+import time
 import requests
 
 GEOCODING_API_URL = "https://geocoding-api.open-meteo.com/v1/search"
@@ -75,39 +76,45 @@ def geocode_location(destination: str, timeout: float = 8.0) -> Dict[str, Any]:
         "format": "json"
     }
 
-    try:
-        res = requests.get(GEOCODING_API_URL, params=params, timeout=req_timeout)
-        if res.status_code != 200:
-            return {"error": f"Geocoding service error (HTTP {res.status_code})"}
-        data = res.json()
-        results = data.get("results")
-
-        # Fallback for composite queries like 'City, Country'
-        if not results and "," in clean_query:
-            fallback_query = clean_query.split(",")[0].strip()
-            params["name"] = fallback_query
+    results = None
+    for attempt in range(2):
+        try:
             res = requests.get(GEOCODING_API_URL, params=params, timeout=req_timeout)
             if res.status_code == 200:
                 results = res.json().get("results")
+            elif res.status_code != 200 and attempt == 1:
+                return {"error": f"Geocoding service error (HTTP {res.status_code})"}
 
-        if not results:
-            return {"error": f"Could not find coordinates for destination '{destination}'"}
+            # Fallback for composite queries like 'City, Country'
+            if not results and "," in clean_query:
+                fallback_query = clean_query.split(",")[0].strip()
+                params["name"] = fallback_query
+                res = requests.get(GEOCODING_API_URL, params=params, timeout=req_timeout)
+                if res.status_code == 200:
+                    results = res.json().get("results")
 
-        top = results[0]
-        return {
-            "name": top.get("name"),
-            "latitude": top.get("latitude"),
-            "longitude": top.get("longitude"),
-            "country": top.get("country", ""),
-            "admin1": top.get("admin1", ""),
-            "timezone": top.get("timezone", "auto")
-        }
-    except requests.exceptions.Timeout:
-        return {"error": f"Geocoding request timed out after {req_timeout} seconds"}
-    except requests.exceptions.RequestException as e:
-        return {"error": f"Geocoding network request failed: {str(e)}"}
-    except Exception as e:
-        return {"error": f"Geocoding failed: {str(e)}"}
+            if results:
+                break
+        except (requests.exceptions.Timeout, requests.exceptions.RequestException) as e:
+            if attempt == 0:
+                time.sleep(1)
+                continue
+            return {"error": f"Geocoding network request failed: {str(e)}"}
+        except Exception as e:
+            return {"error": f"Geocoding failed: {str(e)}"}
+
+    if not results:
+        return {"error": f"Could not find coordinates for destination '{destination}'"}
+
+    top = results[0]
+    return {
+        "name": top.get("name"),
+        "latitude": top.get("latitude"),
+        "longitude": top.get("longitude"),
+        "country": top.get("country", ""),
+        "admin1": top.get("admin1", ""),
+        "timezone": top.get("timezone", "auto")
+    }
 
 
 def fetch_forecast(
@@ -147,17 +154,21 @@ def fetch_forecast(
         "timezone": clean_tz,
         "forecast_days": clamped_days
     }
-    try:
-        res = requests.get(FORECAST_API_URL, params=params, timeout=req_timeout)
-        if res.status_code != 200:
-            return {"error": f"Forecast service error (HTTP {res.status_code})"}
-        return res.json()
-    except requests.exceptions.Timeout:
-        return {"error": f"Forecast request timed out after {req_timeout} seconds"}
-    except requests.exceptions.RequestException as e:
-        return {"error": f"Forecast network request failed: {str(e)}"}
-    except Exception as e:
-        return {"error": f"Forecast failed: {str(e)}"}
+    data = None
+    for attempt in range(2):
+        try:
+            res = requests.get(FORECAST_API_URL, params=params, timeout=req_timeout)
+            if res.status_code == 200:
+                return res.json()
+            elif res.status_code != 200 and attempt == 1:
+                return {"error": f"Forecast service error (HTTP {res.status_code})"}
+        except (requests.exceptions.Timeout, requests.exceptions.RequestException) as e:
+            if attempt == 0:
+                time.sleep(1)
+                continue
+            return {"error": f"Forecast network request failed: {str(e)}"}
+        except Exception as e:
+            return {"error": f"Forecast failed: {str(e)}"}
 
 
 def get_weather_data(destination: str, days: int = 5) -> Dict[str, Any]:
