@@ -1,6 +1,8 @@
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
+  tool_calls?: Record<string, unknown>[];
+  tool_call_id?: string;
 }
 
 export interface ChatRequest {
@@ -54,6 +56,13 @@ export interface DeleteTripResponse {
   message: string;
   deleted_id: string;
 }
+
+export interface DeleteSessionResponse {
+  status: string;
+  message: string;
+  deleted_id: string;
+}
+
 
 export interface Session {
   id: string;

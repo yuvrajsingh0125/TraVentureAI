@@ -2,7 +2,15 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { SessionsSidebar } from './components/SessionsSidebar';
 import { ChatPanel } from './components/ChatPanel';
 import { ItineraryPanel } from './components/ItineraryPanel';
-import { sendChat, fetchTrips, fetchTripDetail, deleteTrip } from './api';
+import { 
+  sendChat, 
+  fetchTrips, 
+  fetchTripDetail, 
+  deleteTrip, 
+  fetchSessions, 
+  saveSession, 
+  deleteSession 
+} from './api';
 import type { ChatMessage, Session, TripDetail, TripSummary, WorkspaceLayout } from './types';
 import { 
   Columns2, 
@@ -11,12 +19,14 @@ import {
   Luggage,
 } from 'lucide-react';
 
-const SESSIONS_STORAGE_KEY = 'traventure_sessions_v1';
+const STORAGE_KEY = 'traventure_sessions';
+const LEGACY_STORAGE_KEY = 'traventure_sessions_v1';
+const ACTIVE_SESSION_KEY = 'traventure_active_session';
 
 function createInitialSession(): Session {
   const now = new Date().toISOString();
   return {
-    id: `sess_${Date.now()}`,
+    id: `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
     title: 'New Trip Plan',
     messages: [],
     activeTripId: null,
@@ -27,7 +37,7 @@ function createInitialSession(): Session {
 
 function loadSavedSessions(): Session[] {
   try {
-    const raw = localStorage.getItem(SESSIONS_STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -40,10 +50,23 @@ function loadSavedSessions(): Session[] {
   return [createInitialSession()];
 }
 
+function loadSavedActiveSessionId(initialSessions: Session[]): string {
+  try {
+    const savedId = localStorage.getItem(ACTIVE_SESSION_KEY);
+    if (savedId && initialSessions.some((s) => s.id === savedId)) {
+      return savedId;
+    }
+  } catch (e) {
+    console.warn('Failed to load active session ID from storage:', e);
+  }
+  return initialSessions[0]?.id || `sess_${Date.now()}`;
+}
+
 export const App: React.FC = () => {
   // Session State
   const [sessions, setSessions] = useState<Session[]>(loadSavedSessions);
-  const [activeSessionId, setActiveSessionId] = useState<string>(() => sessions[0]?.id || `sess_${Date.now()}`);
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => loadSavedActiveSessionId(sessions));
+  const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'offline'>('synced');
 
   // Sidebar Collapse State
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
@@ -68,11 +91,92 @@ export const App: React.FC = () => {
   // Persist sessions to localStorage
   useEffect(() => {
     try {
-      localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(sessions));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
     } catch (e) {
       console.warn('Failed to persist sessions:', e);
     }
   }, [sessions]);
+
+  // Persist active session ID to localStorage
+  useEffect(() => {
+    try {
+      if (activeSessionId) {
+        localStorage.setItem(ACTIVE_SESSION_KEY, activeSessionId);
+      }
+    } catch (e) {
+      console.warn('Failed to persist active session ID:', e);
+    }
+  }, [activeSessionId]);
+
+  // Background server persistence helper
+  const persistSessionRemote = useCallback(async (session: Session) => {
+    try {
+      await saveSession(session);
+      setSyncStatus('synced');
+    } catch (err) {
+      console.warn(`Failed to persist session ${session.id} to remote:`, err);
+      setSyncStatus('offline');
+    }
+  }, []);
+
+  // Initial Mount Sync with Remote MongoDB Atlas
+  useEffect(() => {
+    let isMounted = true;
+
+    async function syncInitialSessions() {
+      try {
+        setSyncStatus('syncing');
+        const remoteSessions = await fetchSessions();
+        if (!isMounted) return;
+
+        if (Array.isArray(remoteSessions) && remoteSessions.length > 0) {
+          setSessions(remoteSessions);
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(remoteSessions));
+          } catch (e) {
+            console.warn('Failed to mirror remote sessions to localStorage:', e);
+          }
+
+          const savedActiveId = localStorage.getItem(ACTIVE_SESSION_KEY);
+          if (savedActiveId && remoteSessions.some((s) => s.id === savedActiveId)) {
+            setActiveSessionId(savedActiveId);
+          } else {
+            setActiveSessionId(remoteSessions[0].id);
+          }
+          setSyncStatus('synced');
+        } else {
+          // Remote is empty, check for local migration
+          const local = loadSavedSessions();
+          const hasContent = local.some((s) => s.messages.length > 0 || s.activeTripId);
+          if (hasContent) {
+            for (const s of local) {
+              try {
+                await saveSession(s);
+              } catch (err) {
+                console.warn(`Failed to migrate local session ${s.id}:`, err);
+              }
+            }
+          } else if (local.length > 0) {
+            try {
+              await saveSession(local[0]);
+            } catch (err) {
+              console.warn('Failed to seed initial session to remote:', err);
+            }
+          }
+          setSyncStatus('synced');
+        }
+      } catch (err) {
+        console.warn('Failed to fetch remote sessions, falling back to localStorage:', err);
+        setSyncStatus('offline');
+      }
+    }
+
+    syncInitialSessions();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   // Load specific trip detail
   const selectTrip = useCallback(async (tripId: string) => {
@@ -80,10 +184,16 @@ export const App: React.FC = () => {
     setIsLoadingDetail(true);
 
     // Also link activeTripId to active session
+    const nowIso = new Date().toISOString();
     setSessions((prev) =>
-      prev.map((s) =>
-        s.id === activeSessionId ? { ...s, activeTripId: tripId, updatedAt: new Date().toISOString() } : s
-      )
+      prev.map((s) => {
+        if (s.id === activeSessionId) {
+          const updated = { ...s, activeTripId: tripId, updatedAt: nowIso };
+          persistSessionRemote(updated);
+          return updated;
+        }
+        return s;
+      })
     );
 
     try {
@@ -94,7 +204,8 @@ export const App: React.FC = () => {
     } finally {
       setIsLoadingDetail(false);
     }
-  }, [activeSessionId]);
+  }, [activeSessionId, persistSessionRemote]);
+
 
   // Fetch all trips and optionally select initial/newest
   const loadTrips = useCallback(async (preferredTripId?: string) => {
@@ -150,22 +261,28 @@ export const App: React.FC = () => {
       setSessions((prev) =>
         prev.map((s) => {
           if (s.activeTripId === tripId) {
-            return {
+            const updated = {
               ...s,
               activeTripId: s.id === activeSessionId ? nextActiveTripId : null,
               updatedAt: new Date().toISOString(),
             };
+            persistSessionRemote(updated);
+            return updated;
           }
           return s;
         })
       );
     },
-    [activeTripId, activeSessionId, selectTrip, trips]
+    [activeTripId, activeSessionId, selectTrip, trips, persistSessionRemote]
   );
 
   // Initial load
   useEffect(() => {
-    loadTrips(activeSession?.activeTripId || undefined);
+    const timer = setTimeout(() => {
+      loadTrips(activeSession?.activeTripId || undefined);
+    }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Session Handlers
@@ -174,6 +291,7 @@ export const App: React.FC = () => {
     setSessions((prev) => [newSess, ...prev]);
     setActiveSessionId(newSess.id);
     setLayout('split');
+    persistSessionRemote(newSess);
   };
 
   const handleSelectSession = (id: string) => {
@@ -184,18 +302,30 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleDeleteSession = (id: string, e: React.MouseEvent) => {
+  const handleDeleteSession = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     const remaining = sessions.filter((s) => s.id !== id);
     if (remaining.length === 0) {
       const fresh = createInitialSession();
       setSessions([fresh]);
       setActiveSessionId(fresh.id);
+      persistSessionRemote(fresh);
     } else {
       setSessions(remaining);
       if (activeSessionId === id) {
         setActiveSessionId(remaining[0].id);
+        const target = remaining[0];
+        if (target.activeTripId) {
+          selectTrip(target.activeTripId);
+        }
       }
+    }
+
+    // Server-side session deletion
+    try {
+      await deleteSession(id);
+    } catch (err) {
+      console.warn(`Failed to delete session ${id} from server:`, err);
     }
   };
 
@@ -213,18 +343,17 @@ export const App: React.FC = () => {
         : text
       : activeSession.title;
 
+    const userUpdatedSession: Session = {
+      ...activeSession,
+      title: cleanTitle,
+      messages: nextMessages,
+      updatedAt: new Date().toISOString(),
+    };
+
     setSessions((prev) =>
-      prev.map((s) =>
-        s.id === activeSessionId
-          ? {
-              ...s,
-              title: cleanTitle,
-              messages: nextMessages,
-              updatedAt: new Date().toISOString(),
-            }
-          : s
-      )
+      prev.map((s) => (s.id === activeSessionId ? userUpdatedSession : s))
     );
+    persistSessionRemote(userUpdatedSession);
 
     setIsLoadingChat(true);
 
@@ -237,17 +366,16 @@ export const App: React.FC = () => {
       };
 
       const finalMessages = [...nextMessages, assistantMessage];
+      const assistantUpdatedSession: Session = {
+        ...userUpdatedSession,
+        messages: finalMessages,
+        updatedAt: new Date().toISOString(),
+      };
+
       setSessions((prev) =>
-        prev.map((s) =>
-          s.id === activeSessionId
-            ? {
-                ...s,
-                messages: finalMessages,
-                updatedAt: new Date().toISOString(),
-              }
-            : s
-        )
+        prev.map((s) => (s.id === activeSessionId ? assistantUpdatedSession : s))
       );
+      persistSessionRemote(assistantUpdatedSession);
 
       // Re-sync trips and canvas
       const freshTrips = await fetchTrips();
@@ -262,22 +390,22 @@ export const App: React.FC = () => {
     } catch (err) {
       const errorMessage =
         err instanceof Error ? err.message : 'Unknown network error';
+      const errorUpdatedSession: Session = {
+        ...userUpdatedSession,
+        messages: [
+          ...nextMessages,
+          {
+            role: 'assistant',
+            content: `⚠️ Failed to get response: ${errorMessage}. Ensure FastAPI is running on port 8000.`,
+          },
+        ],
+        updatedAt: new Date().toISOString(),
+      };
+
       setSessions((prev) =>
-        prev.map((s) =>
-          s.id === activeSessionId
-            ? {
-                ...s,
-                messages: [
-                  ...nextMessages,
-                  {
-                    role: 'assistant',
-                    content: `⚠️ Failed to get response: ${errorMessage}. Ensure FastAPI is running on port 8000.`,
-                  },
-                ],
-              }
-            : s
-        )
+        prev.map((s) => (s.id === activeSessionId ? errorUpdatedSession : s))
       );
+      persistSessionRemote(errorUpdatedSession);
     } finally {
       setIsLoadingChat(false);
       // Ensure canvas is re-synced with Atlas even if client experienced socket drops
@@ -288,6 +416,7 @@ export const App: React.FC = () => {
       }
     }
   };
+
 
   return (
     <div className="flex h-screen w-screen bg-stone-100 overflow-hidden text-stone-900 font-sans">
@@ -373,10 +502,24 @@ export const App: React.FC = () => {
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-800 text-[11px] font-semibold">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              <span className="hidden md:inline">Atlas Synced</span>
-            </div>
+            {syncStatus === 'synced' && (
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-800 text-[11px] font-semibold" title="Synced with MongoDB Atlas">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                <span className="hidden md:inline">Atlas Synced</span>
+              </div>
+            )}
+            {syncStatus === 'syncing' && (
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200/80 text-amber-800 text-[11px] font-semibold animate-pulse" title="Synchronizing with server...">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                <span className="hidden md:inline">Syncing...</span>
+              </div>
+            )}
+            {syncStatus === 'offline' && (
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-200/80 border border-stone-300 text-stone-700 text-[11px] font-semibold" title="Operating in offline localStorage fallback mode">
+                <span className="w-1.5 h-1.5 rounded-full bg-stone-500" />
+                <span className="hidden md:inline">Local Storage</span>
+              </div>
+            )}
           </div>
         </header>
 

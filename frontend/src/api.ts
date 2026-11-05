@@ -1,4 +1,12 @@
-import type { ChatMessage, ChatResponse, TripDetail, TripSummary, DeleteTripResponse } from './types';
+import type { 
+  ChatMessage, 
+  ChatResponse, 
+  TripDetail, 
+  TripSummary, 
+  DeleteTripResponse,
+  Session,
+  DeleteSessionResponse,
+} from './types';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
 
@@ -56,3 +64,78 @@ export async function deleteTrip(tripId: string): Promise<DeleteTripResponse> {
   }
   return res.json();
 }
+
+export async function fetchSessions(): Promise<Session[]> {
+  const res = await fetch(`${API_BASE}/api/sessions`);
+  if (!res.ok) {
+    let errorDetail = res.statusText;
+    try {
+      const errorJson = await res.json();
+      if (errorJson && errorJson.detail) {
+        errorDetail = errorJson.detail;
+      }
+    } catch {
+      // Fallback
+    }
+    throw new Error(`Failed to fetch sessions (${res.status}): ${errorDetail}`);
+  }
+  return res.json();
+}
+
+export async function getSession(id: string): Promise<Session> {
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(id)}`);
+  if (!res.ok) {
+    let errorDetail = res.statusText;
+    try {
+      const errorJson = await res.json();
+      if (errorJson && errorJson.detail) {
+        errorDetail = errorJson.detail;
+      }
+    } catch {
+      // Fallback
+    }
+    throw new Error(`Failed to get session (${res.status}): ${errorDetail}`);
+  }
+  return res.json();
+}
+
+export async function saveSession(session: Session): Promise<Session> {
+  const res = await fetch(`${API_BASE}/api/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(session),
+  });
+  if (!res.ok) {
+    let errorDetail = res.statusText;
+    try {
+      const errorJson = await res.json();
+      if (errorJson && errorJson.detail) {
+        errorDetail = errorJson.detail;
+      }
+    } catch {
+      // Fallback
+    }
+    throw new Error(`Failed to save session (${res.status}): ${errorDetail}`);
+  }
+  return res.json();
+}
+
+export async function deleteSession(id: string): Promise<DeleteSessionResponse> {
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    let errorDetail = res.statusText;
+    try {
+      const errorJson = await res.json();
+      if (errorJson && errorJson.detail) {
+        errorDetail = errorJson.detail;
+      }
+    } catch {
+      // Fallback
+    }
+    throw new Error(`Failed to delete session (${res.status}): ${errorDetail}`);
+  }
+  return res.json();
+}
+
