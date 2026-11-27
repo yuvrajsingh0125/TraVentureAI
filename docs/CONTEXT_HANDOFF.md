@@ -259,6 +259,25 @@ All 5 Core Milestones are fully implemented, integrated, and verified:
 - **Automated Tests**: 47/47 PASSED (`python -m unittest tests/test_weather_unit.py tests/test_trips_api.py tests/test_sessions_api.py tests/test_geocode_api.py`)
 - **Frontend Production Build**: PASSED (`cd frontend && npm run build` -> 0 errors)
 
+---
+
+## Next Session — Remaining Backlog
+
+### 1. Immediate Verification & Polish
+- **Live Browser UAT:** Manually verify Weather chat tool (`get_weather`), Trip deletion modal, Atlas session persistence across reloads, Leaflet Map pins/filters (`MapCanvas.tsx`), and Markdown/Print exports (`ItineraryPanel.tsx`).
+- **Direct UI Itinerary Editing:** Allow inline add/remove/reorder of activities and stops directly in `ItineraryPanel.tsx` alongside chat-driven `update_itinerary`.
+- **Production Hardening:** Restrict `allow_origins` CORS wildcard in `backend/main.py` and optionally code-split `frontend/` (to address Vite `>500 kB` chunk warning after Leaflet).
+
+### 2. Missing Features from `Traventure_Project_Plan.md`
+- **Additional Domain Tools (`ai_agent.py`):** Implement `get_place_details` (single-place hours/phone/reviews) and `get_current_location` (browser geolocation integration).
+- **Multi-User Auth & Isolation:** Replace hardcoded `user_id: "default"` and global sessions with authenticated user-scoped trips and sessions.
+- **Permissions / Approval Layer:** Add explicit Allow / Ask / Deny user confirmation flow before high-impact external actions or bookings.
+
+### 3. Future Expansion & Deferred Architecture
+- **Channels & Calling:** Voice interaction, WhatsApp adapter, reminders, and outbound hotel/restaurant calling (`caller_agent.py` remains unused legacy stub).
+- **MegaDelegateAI Extraction:** Extract generic agent loop, tool runtime, and memory out of `ai_agent.py` into a standalone package.
+- **Scaling & Cleanup:** Add Redis / sliding-window memory when needed, refine `generate_itinerary` prompt quality, and archive/remove legacy Streamlit files (`app.py`, `pages/`).
+
 
 ---
 
