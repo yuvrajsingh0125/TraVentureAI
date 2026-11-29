@@ -6,12 +6,13 @@ import {
   sendChat, 
   fetchTrips, 
   fetchTripDetail, 
+  updateTripPlan,
   deleteTrip, 
   fetchSessions, 
   saveSession, 
   deleteSession 
 } from './api';
-import type { ChatMessage, Session, TripDetail, TripSummary, WorkspaceLayout } from './types';
+import type { ChatMessage, DayPlan, Session, TripDetail, TripSummary, WorkspaceLayout } from './types';
 import { 
   Columns2, 
   MessageSquare, 
@@ -274,6 +275,17 @@ export const App: React.FC = () => {
       );
     },
     [activeTripId, activeSessionId, selectTrip, trips, persistSessionRemote]
+  );
+
+  // Direct UI itinerary edit handler (inline add/edit/remove/reorder)
+  const handleUpdateTripPlan = useCallback(
+    async (tripId: string, updatedPlan: DayPlan[]) => {
+      const savedTrip = await updateTripPlan(tripId, updatedPlan);
+      if (activeTripId === tripId) {
+        setActiveTrip(savedTrip);
+      }
+    },
+    [activeTripId]
   );
 
   // Initial load
@@ -567,6 +579,7 @@ export const App: React.FC = () => {
                 onSelectTrip={selectTrip}
                 onRefresh={() => loadTrips(activeTripId || undefined)}
                 onDeleteTrip={handleDeleteTrip}
+                onUpdateTripPlan={handleUpdateTripPlan}
               />
             </section>
           )}

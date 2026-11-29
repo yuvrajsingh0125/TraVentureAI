@@ -202,6 +202,39 @@ class TestTripsAPIDelete(unittest.TestCase):
             "Deleted trip still present in GET /api/trips summary list",
         )
 
+    def test_update_trip_plan_success(self):
+        """Verify PATCH /api/trips/{id}/plan persists added, edited, and reordered items."""
+        updated_plan = [
+            {
+                "dayNumber": 1,
+                "dayType": "Inline Edited Day",
+                "activities": [
+                    {"place": "Added Activity B", "time": "02:00 PM", "type": "Sightseeing", "reason": "Great view"},
+                    {"place": "Test Activity", "time": "11:00 AM", "type": "Test"},
+                ],
+                "stops": [{"place": "Corner Cafe", "time": "04:00 PM", "type": "Snack"}],
+            }
+        ]
+        res = self.client.patch(f"/api/trips/{self.test_trip_id}/plan", json={"tripPlan": updated_plan})
+        self.assertEqual(res.status_code, 200, f"Expected 200, got {res.status_code}: {res.text}")
+        data = res.json()
+        self.assertEqual(len(data["tripPlan"]), 1)
+        self.assertEqual(data["tripPlan"][0]["activities"][0]["place"], "Added Activity B")
+        self.assertEqual(data["tripPlan"][0]["stops"][0]["place"], "Corner Cafe")
+
+        # Confirm persistence in MongoDB
+        fetched = self.client.get(f"/api/trips/{self.test_trip_id}").json()
+        self.assertEqual(fetched["tripPlan"][0]["dayType"], "Inline Edited Day")
+
+    def test_update_trip_plan_invalid_and_not_found(self):
+        """Verify PATCH /api/trips/{id}/plan handles malformed IDs and missing documents cleanly."""
+        bad_res = self.client.patch("/api/trips/invalid-id/plan", json={"tripPlan": []})
+        self.assertEqual(bad_res.status_code, 400)
+
+        missing_oid = str(ObjectId())
+        missing_res = self.client.patch(f"/api/trips/{missing_oid}/plan", json={"tripPlan": []})
+        self.assertEqual(missing_res.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,10 +1,17 @@
 from datetime import datetime
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException
-from backend.schemas import TripDeleteResponse
+from backend.schemas import TripDeleteResponse, TripPlanUpdateRequest
 from databases import db
 
 router = APIRouter(prefix="/api/trips", tags=["trips"])
+
+
+def _validate_trip_oid(trip_id: str) -> ObjectId:
+    """Validate and convert a 24-hex trip ID string into a BSON ObjectId."""
+    if not ObjectId.is_valid(trip_id):
+        raise HTTPException(status_code=400, detail="Invalid trip_id format")
+    return ObjectId(trip_id)
 
 
 def _serialize_trip(doc, include_plan=False):
@@ -55,14 +62,33 @@ def get_trip_detail(trip_id: str):
     """
     Get full trip details including complete day-by-day tripPlan.
     """
-    if not ObjectId.is_valid(trip_id):
-        raise HTTPException(status_code=400, detail="Invalid trip_id format")
+    oid = _validate_trip_oid(trip_id)
 
-    doc = db['trips'].find_one({"_id": ObjectId(trip_id)})
+    doc = db['trips'].find_one({"_id": oid})
     if not doc:
         raise HTTPException(status_code=404, detail="Trip not found")
 
     return _serialize_trip(doc, include_plan=True)
+
+
+@router.patch("/{trip_id}/plan")
+def update_trip_plan(trip_id: str, payload: TripPlanUpdateRequest):
+    """
+    Update the embedded day-by-day tripPlan directly from the UI canvas
+    (supporting inline add, edit, remove, and reorder).
+    """
+    oid = _validate_trip_oid(trip_id)
+
+    serialized_plan = [day.model_dump(exclude_none=True) for day in payload.tripPlan]
+    result = db['trips'].update_one(
+        {"_id": oid},
+        {"$set": {"tripPlan": serialized_plan}}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Trip not found")
+
+    updated_doc = db['trips'].find_one({"_id": oid})
+    return _serialize_trip(updated_doc, include_plan=True)
 
 
 @router.delete("/{trip_id}", response_model=TripDeleteResponse)
@@ -72,10 +98,9 @@ def delete_trip(trip_id: str):
     Validates ObjectId format, removes trip document from MongoDB Atlas 'trips' collection,
     and nullifies dangling references in sessions.
     """
-    if not ObjectId.is_valid(trip_id):
-        raise HTTPException(status_code=400, detail="Invalid trip_id format")
+    oid = _validate_trip_oid(trip_id)
 
-    result = db['trips'].delete_one({"_id": ObjectId(trip_id)})
+    result = db['trips'].delete_one({"_id": oid})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Trip not found")
 

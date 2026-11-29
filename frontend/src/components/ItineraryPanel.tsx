@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Calendar, 
   MapPin, 
@@ -20,9 +20,14 @@ import {
   X,
   FileDown,
   Printer,
-  Map as MapIcon
+  Map as MapIcon,
+  Pencil,
+  Plus,
+  ArrowUp,
+  ArrowDown,
+  Check
 } from 'lucide-react';
-import type { TripDetail, TripSummary } from '../types';
+import type { Activity, DayPlan, Stop, TripDetail, TripSummary } from '../types';
 import { MapCanvas } from './MapCanvas';
 
 interface ItineraryPanelProps {
@@ -36,6 +41,17 @@ interface ItineraryPanelProps {
   onSelectTrip: (id: string) => Promise<void>;
   onRefresh: () => Promise<void>;
   onDeleteTrip: (tripId: string) => Promise<void> | void;
+  onUpdateTripPlan?: (tripId: string, tripPlan: DayPlan[]) => Promise<void>;
+}
+
+interface EditingItemState {
+  dayNumber: number;
+  kind: 'activity' | 'stop';
+  index: number | null; // null = creating new item
+  place: string;
+  time: string;
+  type: string;
+  reason: string;
 }
 
 // Color badges for activity types
@@ -122,12 +138,233 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
   onSelectTrip,
   onRefresh,
   onDeleteTrip,
+  onUpdateTripPlan,
 }) => {
   const [viewMode, setViewMode] = useState<'timeline' | 'map'>('timeline');
   const [expandedDays, setExpandedDays] = useState<Record<number, boolean>>({});
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [editingItem, setEditingItem] = useState<EditingItemState | null>(null);
+  const [isSavingPlan, setIsSavingPlan] = useState<boolean>(false);
+  const [planEditError, setPlanEditError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEditingItem(null);
+    setPlanEditError(null);
+  }, [activeTripId]);
+
+  const applyPlanChange = async (nextPlan: DayPlan[]) => {
+    if (!activeTrip || !onUpdateTripPlan) return;
+    setIsSavingPlan(true);
+    setPlanEditError(null);
+    try {
+      await onUpdateTripPlan(activeTrip._id, nextPlan);
+    } catch (err) {
+      setPlanEditError(err instanceof Error ? err.message : 'Failed to save itinerary changes');
+    } finally {
+      setIsSavingPlan(false);
+    }
+  };
+
+  const updateDayList = (
+    dayNumber: number,
+    kind: 'activity' | 'stop',
+    updater: (items: (Activity | Stop)[]) => (Activity | Stop)[]
+  ): DayPlan[] => {
+    const currentPlan = activeTrip?.tripPlan || [];
+    return currentPlan.map((day) => {
+      if (day.dayNumber !== dayNumber) return day;
+      if (kind === 'activity') {
+        return { ...day, activities: updater([...(day.activities || [])]) as Activity[] };
+      }
+      return { ...day, stops: updater([...(day.stops || [])]) as Stop[] };
+    });
+  };
+
+  const handleMoveItem = (dayNumber: number, kind: 'activity' | 'stop', index: number, delta: -1 | 1) => {
+    const nextPlan = updateDayList(dayNumber, kind, (list) => {
+      const targetIdx = index + delta;
+      if (targetIdx < 0 || targetIdx >= list.length) return list;
+      const copy = [...list];
+      [copy[index], copy[targetIdx]] = [copy[targetIdx], copy[index]];
+      return copy;
+    });
+    void applyPlanChange(nextPlan);
+  };
+
+  const handleRemoveItem = (dayNumber: number, kind: 'activity' | 'stop', index: number) => {
+    const nextPlan = updateDayList(dayNumber, kind, (list) => list.filter((_, i) => i !== index));
+    void applyPlanChange(nextPlan);
+  };
+
+  const startEditItem = (dayNumber: number, kind: 'activity' | 'stop', index: number, item: Activity | Stop) => {
+    setPlanEditError(null);
+    setEditingItem({
+      dayNumber,
+      kind,
+      index,
+      place: item.place || '',
+      time: item.time || '',
+      type: item.type || '',
+      reason: 'reason' in item && item.reason ? item.reason : '',
+    });
+  };
+
+  const startAddItem = (dayNumber: number, kind: 'activity' | 'stop') => {
+    setPlanEditError(null);
+    setEditingItem({
+      dayNumber,
+      kind,
+      index: null,
+      place: '',
+      time: '',
+      type: kind === 'activity' ? 'Sightseeing' : 'Meal',
+      reason: '',
+    });
+  };
+
+  const handleSaveEditingItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingItem || !editingItem.place.trim()) return;
+
+    const cleanItem: Activity = {
+      place: editingItem.place.trim(),
+      ...(editingItem.time.trim() ? { time: editingItem.time.trim() } : {}),
+      ...(editingItem.type.trim() ? { type: editingItem.type.trim() } : {}),
+      ...(editingItem.kind === 'activity' && editingItem.reason.trim()
+        ? { reason: editingItem.reason.trim() }
+        : {}),
+    };
+
+    const nextPlan = updateDayList(editingItem.dayNumber, editingItem.kind, (list) => {
+      if (editingItem.index === null) {
+        return [...list, cleanItem];
+      }
+      return list.map((entry, idx) => (idx === editingItem.index ? cleanItem : entry));
+    });
+
+    await applyPlanChange(nextPlan);
+    setEditingItem(null);
+  };
+
+  const renderItemEditor = () => {
+    if (!editingItem) return null;
+    const isActivity = editingItem.kind === 'activity';
+    return (
+      <form
+        onSubmit={handleSaveEditingItem}
+        className="no-print p-3 rounded-xl bg-amber-50/70 border border-amber-300/80 space-y-2.5 text-xs shadow-2xs"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <input
+            type="text"
+            required
+            autoFocus
+            value={editingItem.place}
+            onChange={(e) => setEditingItem({ ...editingItem, place: e.target.value })}
+            placeholder={isActivity ? 'Place / attraction name*' : 'Cafe / restaurant / stop*'}
+            className="sm:col-span-1 px-2.5 py-1.5 rounded-lg bg-white border border-stone-300 text-stone-900 font-semibold focus:outline-hidden focus:ring-1 focus:ring-amber-600"
+          />
+          <input
+            type="text"
+            value={editingItem.time}
+            onChange={(e) => setEditingItem({ ...editingItem, time: e.target.value })}
+            placeholder="Time (e.g. 10:30 AM)"
+            className="px-2.5 py-1.5 rounded-lg bg-white border border-stone-300 text-stone-800 focus:outline-hidden focus:ring-1 focus:ring-amber-600"
+          />
+          <input
+            type="text"
+            value={editingItem.type}
+            onChange={(e) => setEditingItem({ ...editingItem, type: e.target.value })}
+            placeholder={isActivity ? 'Category (e.g. Cultural)' : 'Type (e.g. Lunch)'}
+            className="px-2.5 py-1.5 rounded-lg bg-white border border-stone-300 text-stone-800 focus:outline-hidden focus:ring-1 focus:ring-amber-600"
+          />
+        </div>
+        {isActivity && (
+          <input
+            type="text"
+            value={editingItem.reason}
+            onChange={(e) => setEditingItem({ ...editingItem, reason: e.target.value })}
+            placeholder="Short note / why visit (optional)"
+            className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-stone-300 text-stone-700 focus:outline-hidden focus:ring-1 focus:ring-amber-600"
+          />
+        )}
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setEditingItem(null)}
+            disabled={isSavingPlan}
+            className="px-2.5 py-1 rounded-lg bg-white border border-stone-300 text-stone-600 hover:bg-stone-100 font-semibold cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={isSavingPlan || !editingItem.place.trim()}
+            className="px-3 py-1 rounded-lg bg-stone-900 text-white hover:bg-stone-800 font-semibold inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+          >
+            <Check className="w-3 h-3" />
+            <span>{isSavingPlan ? 'Saving...' : 'Save'}</span>
+          </button>
+        </div>
+      </form>
+    );
+  };
+
+  const renderItemActions = (
+    dayNumber: number,
+    kind: 'activity' | 'stop',
+    index: number,
+    listLength: number,
+    item: Activity | Stop
+  ) => {
+    if (!onUpdateTripPlan) return null;
+    return (
+      <div className="no-print flex items-center gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity shrink-0">
+        <button
+          type="button"
+          onClick={() => handleMoveItem(dayNumber, kind, index, -1)}
+          disabled={isSavingPlan || index === 0}
+          className="p-1 rounded hover:bg-stone-100 text-stone-500 hover:text-stone-900 disabled:opacity-25 cursor-pointer"
+          title="Move up"
+          aria-label={`Move ${item.place} up`}
+        >
+          <ArrowUp className="w-3 h-3" />
+        </button>
+        <button
+          type="button"
+          onClick={() => handleMoveItem(dayNumber, kind, index, 1)}
+          disabled={isSavingPlan || index === listLength - 1}
+          className="p-1 rounded hover:bg-stone-100 text-stone-500 hover:text-stone-900 disabled:opacity-25 cursor-pointer"
+          title="Move down"
+          aria-label={`Move ${item.place} down`}
+        >
+          <ArrowDown className="w-3 h-3" />
+        </button>
+        <button
+          type="button"
+          onClick={() => startEditItem(dayNumber, kind, index, item)}
+          disabled={isSavingPlan}
+          className="p-1 rounded hover:bg-amber-50 text-stone-500 hover:text-amber-700 cursor-pointer"
+          title="Edit item"
+          aria-label={`Edit ${item.place}`}
+        >
+          <Pencil className="w-3 h-3" />
+        </button>
+        <button
+          type="button"
+          onClick={() => handleRemoveItem(dayNumber, kind, index)}
+          disabled={isSavingPlan}
+          className="p-1 rounded hover:bg-rose-50 text-stone-500 hover:text-rose-600 cursor-pointer"
+          title="Remove item"
+          aria-label={`Remove ${item.place}`}
+        >
+          <Trash2 className="w-3 h-3" />
+        </button>
+      </div>
+    );
+  };
 
   const handleExportMarkdown = () => {
     if (!activeTrip) return;
@@ -396,13 +633,31 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
 
             {/* Daily Schedule Timeline */}
             <div className="space-y-3.5">
+              {planEditError && (
+                <div className="no-print p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{planEditError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPlanEditError(null)}
+                    className="text-rose-500 hover:text-rose-800 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">
                     Day-by-Day Schedule ({activeTrip.tripPlan?.length || 0} Days)
                   </h3>
                   <span className="w-1 h-1 rounded-full bg-stone-400" />
-                  <span className="text-[11px] text-stone-400">Atlas Real-Time Sync</span>
+                  <span className="text-[11px] text-stone-400">
+                    {isSavingPlan ? 'Saving to Atlas...' : 'Atlas Real-Time Sync'}
+                  </span>
                 </div>
 
                 {activeTrip.tripPlan && activeTrip.tripPlan.length > 0 && (
@@ -426,6 +681,17 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
               ) : (
                 activeTrip.tripPlan.map((day) => {
                   const expanded = isDayExpanded(day.dayNumber);
+                  const activities = day.activities || [];
+                  const stops = day.stops || [];
+                  const isAddingActivityHere =
+                    editingItem?.dayNumber === day.dayNumber &&
+                    editingItem?.kind === 'activity' &&
+                    editingItem?.index === null;
+                  const isAddingStopHere =
+                    editingItem?.dayNumber === day.dayNumber &&
+                    editingItem?.kind === 'stop' &&
+                    editingItem?.index === null;
+
                   return (
                     <div
                       key={day.dayNumber}
@@ -446,7 +712,7 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                               Day {day.dayNumber}: {day.dayType || 'Exploration'}
                             </h4>
                             <span className="text-[11px] text-stone-500">
-                              {(day.activities?.length || 0)} highlights • {(day.stops?.length || 0)} dining/stops
+                              {activities.length} highlights • {stops.length} dining/stops
                             </span>
                           </div>
                         </div>
@@ -461,19 +727,39 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                       {expanded && (
                         <div className="px-5 pb-5 pt-3 border-t border-stone-100 space-y-4 bg-stone-50/30">
                           {/* Activities */}
-                          {day.activities && day.activities.length > 0 && (
+                          {(activities.length > 0 || onUpdateTripPlan) && (
                             <div>
-                              <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 mb-2.5 flex items-center gap-1.5">
-                                <Sparkles className="w-3 h-3 text-amber-500" />
-                                Key Activities & Highlights
+                              <div className="flex items-center justify-between mb-2.5">
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 flex items-center gap-1.5">
+                                  <Sparkles className="w-3 h-3 text-amber-500" />
+                                  Key Activities & Highlights
+                                </div>
+                                {onUpdateTripPlan && !isAddingActivityHere && (
+                                  <button
+                                    type="button"
+                                    onClick={() => startAddItem(day.dayNumber, 'activity')}
+                                    disabled={isSavingPlan}
+                                    className="no-print inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 hover:text-amber-800 cursor-pointer disabled:opacity-40"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    <span>Add Activity</span>
+                                  </button>
+                                )}
                               </div>
                               <div className="space-y-2">
-                                {day.activities.map((act, idx) => {
+                                {activities.map((act, idx) => {
+                                  const isEditingHere =
+                                    editingItem?.dayNumber === day.dayNumber &&
+                                    editingItem?.kind === 'activity' &&
+                                    editingItem?.index === idx;
+                                  if (isEditingHere) {
+                                    return <React.Fragment key={idx}>{renderItemEditor()}</React.Fragment>;
+                                  }
                                   const badge = getActivityBadge(act.type);
                                   return (
                                     <div
                                       key={idx}
-                                      className="p-3 rounded-xl bg-white border border-stone-200/90 flex flex-col gap-1 text-xs shadow-2xs"
+                                      className="group p-3 rounded-xl bg-white border border-stone-200/90 flex flex-col gap-1 text-xs shadow-2xs"
                                     >
                                       <div className="flex items-center justify-between gap-2">
                                         <span className="font-bold text-stone-900">{act.place}</span>
@@ -488,6 +774,7 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                                               {act.type}
                                             </span>
                                           )}
+                                          {renderItemActions(day.dayNumber, 'activity', idx, activities.length, act)}
                                         </div>
                                       </div>
                                       {act.reason && (
@@ -498,37 +785,68 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                                     </div>
                                   );
                                 })}
+                                {isAddingActivityHere && renderItemEditor()}
                               </div>
                             </div>
                           )}
 
                           {/* Stops & Dining */}
-                          {day.stops && day.stops.length > 0 && (
+                          {(stops.length > 0 || onUpdateTripPlan) && (
                             <div>
-                              <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 mb-2 flex items-center gap-1.5">
-                                <Utensils className="w-3 h-3 text-emerald-600" />
-                                Stops & Dining
+                              <div className="flex items-center justify-between mb-2">
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 flex items-center gap-1.5">
+                                  <Utensils className="w-3 h-3 text-emerald-600" />
+                                  Stops & Dining
+                                </div>
+                                {onUpdateTripPlan && !isAddingStopHere && (
+                                  <button
+                                    type="button"
+                                    onClick={() => startAddItem(day.dayNumber, 'stop')}
+                                    disabled={isSavingPlan}
+                                    className="no-print inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer disabled:opacity-40"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    <span>Add Stop</span>
+                                  </button>
+                                )}
                               </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                {day.stops.map((stop, idx) => (
-                                  <div
-                                    key={idx}
-                                    className="p-2.5 rounded-xl bg-white border border-emerald-100/90 flex items-center justify-between text-xs shadow-2xs"
-                                  >
-                                    <div className="min-w-0 pr-2">
-                                      <div className="font-semibold text-stone-800 truncate">{stop.place}</div>
-                                      {stop.type && (
-                                        <span className="text-[10px] text-emerald-700 font-medium">{stop.type}</span>
-                                      )}
+                                {stops.map((stop, idx) => {
+                                  const isEditingHere =
+                                    editingItem?.dayNumber === day.dayNumber &&
+                                    editingItem?.kind === 'stop' &&
+                                    editingItem?.index === idx;
+                                  if (isEditingHere) {
+                                    return (
+                                      <div key={idx} className="sm:col-span-2">
+                                        {renderItemEditor()}
+                                      </div>
+                                    );
+                                  }
+                                  return (
+                                    <div
+                                      key={idx}
+                                      className="group p-2.5 rounded-xl bg-white border border-emerald-100/90 flex items-center justify-between gap-2 text-xs shadow-2xs"
+                                    >
+                                      <div className="min-w-0 pr-1">
+                                        <div className="font-semibold text-stone-800 truncate">{stop.place}</div>
+                                        {stop.type && (
+                                          <span className="text-[10px] text-emerald-700 font-medium">{stop.type}</span>
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-1 shrink-0">
+                                        {stop.time && (
+                                          <span className="text-[10px] font-semibold text-stone-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200/60 shrink-0">
+                                            {stop.time}
+                                          </span>
+                                        )}
+                                        {renderItemActions(day.dayNumber, 'stop', idx, stops.length, stop)}
+                                      </div>
                                     </div>
-                                    {stop.time && (
-                                      <span className="text-[10px] font-semibold text-stone-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200/60 shrink-0">
-                                        {stop.time}
-                                      </span>
-                                    )}
-                                  </div>
-                                ))}
+                                  );
+                                })}
                               </div>
+                              {isAddingStopHere && <div className="mt-2">{renderItemEditor()}</div>}
                             </div>
                           )}
                         </div>

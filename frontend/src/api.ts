@@ -1,6 +1,7 @@
 import type { 
   ChatMessage, 
   ChatResponse, 
+  DayPlan,
   TripDetail, 
   TripSummary, 
   DeleteTripResponse,
@@ -43,6 +44,19 @@ export async function fetchTripDetail(tripId: string): Promise<TripDetail> {
   const res = await fetch(`${API_BASE}/api/trips/${tripId}`);
   if (!res.ok) {
     throw new Error(`Failed to fetch trip details (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function updateTripPlan(tripId: string, tripPlan: DayPlan[]): Promise<TripDetail> {
+  const res = await fetch(`${API_BASE}/api/trips/${tripId}/plan`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tripPlan }),
+  });
+  if (!res.ok) {
+    const errorText = await res.text();
+    throw new Error(`Failed to update trip plan (${res.status}): ${errorText}`);
   }
   return res.json();
 }

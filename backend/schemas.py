@@ -59,4 +59,32 @@ class GeocodeBatchResponse(BaseModel):
     destination_coords: Optional[GeocodeResult] = Field(None, description="Coordinates for the central destination")
 
 
+class ActivityItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    place: str = Field(..., min_length=1, description="Place or attraction name")
+    time: Optional[str] = None
+    type: Optional[str] = None
+    reason: Optional[str] = None
+
+
+class StopItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    place: str = Field(..., min_length=1, description="Stop or dining venue name")
+    time: Optional[str] = None
+    type: Optional[str] = None
+
+
+class DayPlanItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    dayNumber: int = Field(..., ge=1, description="1-based day number")
+    dayType: Optional[str] = None
+    activities: List[ActivityItem] = Field(default_factory=list)
+    stops: List[StopItem] = Field(default_factory=list)
+
+
+class TripPlanUpdateRequest(BaseModel):
+    tripPlan: List[DayPlanItem] = Field(..., description="Updated full day-by-day tripPlan array")
+
+
+
 
