@@ -441,5 +441,22 @@ class TestAIAgentToolRegistryIntegration(unittest.TestCase):
             )
 
 
+class TestOpenWeatherProviderIntegration(unittest.TestCase):
+    """Verify OpenWeatherMap primary path and seamless Open-Meteo fallback."""
+
+    def test_openweather_primary_and_extended_fallback(self):
+        short_data = get_weather_data("Jaipur", days=5)
+        self.assertNotIn("error", short_data)
+        self.assertEqual(len(short_data["daily"]), 5)
+        if os.getenv("OPENWEATHER_API_KEY"):
+            self.assertEqual(short_data.get("provider"), "openweathermap")
+
+        # Days > 5 exceeds OpenWeather free 5-day endpoint and falls back to Open-Meteo cleanly
+        long_data = get_weather_data("Jaipur", days=7)
+        self.assertNotIn("error", long_data)
+        self.assertEqual(len(long_data["daily"]), 7)
+        self.assertEqual(long_data.get("provider"), "open-meteo")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

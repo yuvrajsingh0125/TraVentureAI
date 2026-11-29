@@ -1,13 +1,21 @@
 """
-Weather provider integrating Open-Meteo Geocoding and Forecast APIs.
-Provides coordinate resolution, multi-day weather forecasting, and WMO condition normalization.
+Weather provider integrating OpenWeatherMap (primary when configured) and Open-Meteo
+(geocoding + extended multi-day fallback). Provides coordinate resolution,
+multi-day weather forecasting, and condition normalization.
 """
-from typing import Any, Dict, Optional
+import os
 import time
+from collections import Counter, defaultdict
+from datetime import datetime, timezone as dt_timezone
+from typing import Any, Dict, List, Optional
 import requests
+
+from config import OPENWEATHER_API_KEY
 
 GEOCODING_API_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_API_URL = "https://api.open-meteo.com/v1/forecast"
+OPENWEATHER_CURRENT_URL = "https://api.openweathermap.org/data/2.5/weather"
+OPENWEATHER_FORECAST_URL = "https://api.openweathermap.org/data/2.5/forecast"
 
 # Comprehensive WMO 4677 Weather Interpretation Codes per Open-Meteo documentation
 WMO_WEATHER_CODES = {
@@ -171,19 +179,115 @@ def fetch_forecast(
             return {"error": f"Forecast failed: {str(e)}"}
 
 
+def _fetch_openweather(
+    latitude: float,
+    longitude: float,
+    days: int = 5,
+    timeout: float = 8.0
+) -> Optional[Dict[str, Any]]:
+    """
+    Fetch current observation and up to 5-day forecast from OpenWeatherMap 2.5 APIs.
+    Returns normalized {"current": ..., "daily": ...} or None if unavailable/insufficient.
+    """
+    api_key = OPENWEATHER_API_KEY or os.getenv("OPENWEATHER_API_KEY")
+    if not api_key or days > 5:
+        return None
+
+    common_params = {
+        "lat": latitude,
+        "lon": longitude,
+        "appid": api_key,
+        "units": "metric",
+    }
+
+    try:
+        curr_res = requests.get(OPENWEATHER_CURRENT_URL, params=common_params, timeout=timeout)
+        fc_res = requests.get(OPENWEATHER_FORECAST_URL, params=common_params, timeout=timeout)
+        if curr_res.status_code != 200 or fc_res.status_code != 200:
+            return None
+
+        curr_data = curr_res.json()
+        fc_data = fc_res.json()
+
+        weather_arr = curr_data.get("weather") or [{}]
+        main_curr = curr_data.get("main") or {}
+        desc = (weather_arr[0].get("description") or "Unknown conditions").capitalize()
+        current_norm = {
+            "temperature_c": main_curr.get("temp"),
+            "humidity_pct": main_curr.get("humidity"),
+            "weather_code": int(weather_arr[0].get("id", 0)),
+            "condition": desc,
+        }
+
+        tz_offset = int((fc_data.get("city") or {}).get("timezone") or 0)
+        grouped: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for slot in fc_data.get("list") or []:
+            dt_unix = slot.get("dt")
+            if dt_unix is None:
+                continue
+            local_date = datetime.fromtimestamp(dt_unix + tz_offset, tz=dt_timezone.utc).strftime("%Y-%m-%d")
+            grouped[local_date].append(slot)
+
+        daily_norm: List[Dict[str, Any]] = []
+        for date_str in sorted(grouped.keys())[:days]:
+            slots = grouped[date_str]
+            max_temps = [s["main"]["temp_max"] for s in slots if "main" in s and "temp_max" in s["main"]]
+            min_temps = [s["main"]["temp_min"] for s in slots if "main" in s and "temp_min" in s["main"]]
+            pops = [float(s.get("pop", 0)) for s in slots]
+            conds = [
+                (s["weather"][0].get("description") or "").capitalize()
+                for s in slots
+                if s.get("weather")
+            ]
+            top_cond = Counter(c for c in conds if c).most_common(1)[0][0] if conds else "Unknown conditions"
+            daily_norm.append({
+                "date": date_str,
+                "condition": top_cond,
+                "temp_max_c": round(max(max_temps), 1) if max_temps else None,
+                "temp_min_c": round(min(min_temps), 1) if min_temps else None,
+                "precipitation_prob_pct": int(round(max(pops) * 100)) if pops else 0,
+            })
+
+        if len(daily_norm) < days:
+            return None
+
+        return {"current": current_norm, "daily": daily_norm}
+    except Exception:
+        return None
+
+
 def get_weather_data(destination: str, days: int = 5) -> Dict[str, Any]:
     """
     High-level API combining geocoding and forecast retrieval with normalized conditions.
+    Uses OpenWeatherMap when OPENWEATHER_API_KEY is available (<= 5 days), with Open-Meteo fallback.
     """
     geo = geocode_location(destination)
     if "error" in geo:
         return geo
 
+    try:
+        clamped_days = min(max(int(days), 1), 16) if days is not None else 5
+    except (ValueError, TypeError):
+        clamped_days = 5
+
+    ow_data = _fetch_openweather(
+        latitude=geo["latitude"],
+        longitude=geo["longitude"],
+        days=clamped_days,
+    )
+    if ow_data:
+        return {
+            "location": geo,
+            "current": ow_data["current"],
+            "daily": ow_data["daily"],
+            "provider": "openweathermap",
+        }
+
     fc = fetch_forecast(
         latitude=geo["latitude"],
         longitude=geo["longitude"],
         timezone=geo.get("timezone", "auto"),
-        days=days
+        days=clamped_days
     )
     if "error" in fc:
         return fc
@@ -219,7 +323,8 @@ def get_weather_data(destination: str, days: int = 5) -> Dict[str, Any]:
     return {
         "location": geo,
         "current": current_norm,
-        "daily": daily_norm
+        "daily": daily_norm,
+        "provider": "open-meteo",
     }
 
 
