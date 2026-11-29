@@ -109,6 +109,25 @@ class TestGeocodeAPI(unittest.TestCase):
         self.assertAlmostEqual(coords["lat"], 32.24, delta=0.2)
         self.assertAlmostEqual(coords["lng"], 76.32, delta=0.2)
 
+    def test_07_rejects_out_of_region_homonyms(self):
+        """Verify batch geocoding rejects cross-continent homonyms like Jaipur-in-Rome or Johari-in-Kenya."""
+        payload = {
+            "places": ["1135 AD Restaurant", "Johari Bazaar", "LMB (Lakshmi Mishthan Bhandar)", "Hawa Mahal"],
+            "destination": "Jaipur"
+        }
+        resp = self.client.post("/api/geocode/batch", json=payload)
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        dest = data["destination_coords"]
+        self.assertIsNotNone(dest)
+
+        for place, coords in data["results"].items():
+            self.assertIsNotNone(coords)
+            # Every resolved pin must stay close to Jaipur (~26.91, 75.82), never Italy or Kenya
+            self.assertAlmostEqual(coords["lat"], dest["lat"], delta=1.5, msg=f"{place} lat drifted out of Jaipur")
+            self.assertAlmostEqual(coords["lng"], dest["lng"], delta=1.5, msg=f"{place} lng drifted out of Jaipur")
+
 
 if __name__ == "__main__":
     unittest.main()
+

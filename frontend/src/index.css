@@ -85,6 +85,16 @@
   font-style: italic;
 }
 
+/* Prevent Chromium/Tailwind v4 white grid seams between Leaflet tiles */
+.leaflet-container {
+  background: #e7e5e4;
+}
+
+.leaflet-container img.leaflet-tile {
+  mix-blend-mode: normal !important;
+  outline: 1px solid transparent;
+}
+
 /* Print optimization for Itinerary Travel Brief */
 @media print {
   /* Hide non-printable app layout, sidebar, chat panel, and controls */

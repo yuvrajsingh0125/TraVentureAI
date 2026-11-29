@@ -1,6 +1,7 @@
 import math
+import re
 import logging
-from typing import Optional, Dict
+from typing import Optional, Dict, List
 import requests
 from fastapi import APIRouter, HTTPException, Query
 from backend.schemas import GeocodeResult, GeocodeBatchRequest, GeocodeBatchResponse
@@ -13,14 +14,48 @@ router = APIRouter(prefix="/api/geocode", tags=["geocode"])
 # Fast in-memory cache for coordinates: { normalized_query: dict }
 _GEOCODE_CACHE: Dict[str, dict] = {}
 
+# Reuse TCP/TLS session across batch calls
+_HTTP_SESSION = requests.Session()
+_HTTP_SESSION.headers.update({"User-Agent": "TraVentureAI/1.0 (Travel Assistant Map Canvas)"})
 
-def _resolve_with_nominatim(query: str) -> Optional[dict]:
-    """Query OpenStreetMap Nominatim API with a polite User-Agent."""
+# Guardrail against out-of-region / wrong-continent Nominatim matches (e.g., restaurant names matching abroad)
+MAX_PLACE_DISTANCE_KM = 250.0
+
+
+def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Calculate great-circle distance in kilometers between two coordinates."""
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def _is_within_destination(candidate: Optional[dict], dest_coords: Optional[dict]) -> bool:
+    """Verify candidate coordinates stay plausibly near the trip destination."""
+    if not candidate:
+        return False
+    if not dest_coords:
+        return True
+    dist = _haversine_km(candidate["lat"], candidate["lng"], dest_coords["lat"], dest_coords["lng"])
+    return dist <= MAX_PLACE_DISTANCE_KM
+
+
+def _resolve_with_nominatim(
+    query: str,
+    viewbox: Optional[str] = None,
+    bounded: bool = False
+) -> Optional[dict]:
+    """Query OpenStreetMap Nominatim API with optional viewbox bounding."""
     url = "https://nominatim.openstreetmap.org/search"
-    headers = {"User-Agent": "TraVentureAI/1.0 (Travel Assistant Map Canvas)"}
-    params = {"q": query, "format": "json", "limit": 1}
+    params: Dict[str, object] = {"q": query, "format": "json", "limit": 1}
+    if viewbox:
+        params["viewbox"] = viewbox
+        if bounded:
+            params["bounded"] = 1
     try:
-        resp = requests.get(url, params=params, headers=headers, timeout=5)
+        resp = _HTTP_SESSION.get(url, params=params, timeout=5)
         if resp.status_code == 200:
             data = resp.json()
             if isinstance(data, list) and len(data) > 0:
@@ -36,32 +71,28 @@ def _resolve_with_nominatim(query: str) -> Optional[dict]:
     return None
 
 
-def resolve_place_coordinates(place: str, destination: Optional[str] = None) -> Optional[dict]:
-    """
-    Resolve coordinates for a given place, prioritizing exact Nominatim match,
-    then combining with destination context.
-    """
-    clean_place = place.strip()
-    clean_dest = destination.strip() if destination else None
+def _build_place_queries(clean_place: str, clean_dest: Optional[str]) -> List[str]:
+    """Generate clean, non-redundant search queries including parenthetical stripping."""
+    variants = [clean_place]
+    # e.g., "LMB (Lakshmi Mishthan Bhandar)" -> ["Lakshmi Mishthan Bhandar", "LMB"]
+    paren_match = re.match(r"^(.*?)\((.*?)\)(.*)$", clean_place)
+    if paren_match:
+        inner = paren_match.group(2).strip()
+        outer = f"{paren_match.group(1).strip()} {paren_match.group(3).strip()}".strip()
+        if inner:
+            variants.append(inner)
+        if outer and outer not in variants:
+            variants.append(outer)
 
-    cache_key = f"{clean_place}::{clean_dest or ''}".lower()
-    if cache_key in _GEOCODE_CACHE:
-        return _GEOCODE_CACHE[cache_key]
-
-    # 1. Try combined query "place, destination" if destination is provided
-    if clean_dest and clean_dest.lower() not in clean_place.lower():
-        res = _resolve_with_nominatim(f"{clean_place}, {clean_dest}")
-        if res:
-            _GEOCODE_CACHE[cache_key] = res
-            return res
-
-    # 2. Try place alone
-    res = _resolve_with_nominatim(clean_place)
-    if res:
-        _GEOCODE_CACHE[cache_key] = res
-        return res
-
-    return None
+    queries: List[str] = []
+    for variant in variants:
+        if clean_dest and clean_dest.lower() not in variant.lower():
+            q = f"{variant}, {clean_dest}"
+        else:
+            q = variant
+        if q not in queries:
+            queries.append(q)
+    return queries
 
 
 def resolve_destination_coordinates(destination: str) -> Optional[dict]:
@@ -71,13 +102,11 @@ def resolve_destination_coordinates(destination: str) -> Optional[dict]:
     if cache_key in _GEOCODE_CACHE:
         return _GEOCODE_CACHE[cache_key]
 
-    # Try Nominatim first
     res = _resolve_with_nominatim(clean_dest)
     if res:
         _GEOCODE_CACHE[cache_key] = res
         return res
 
-    # Fallback to Open-Meteo geocoding
     meteo_res = weather_geocode(clean_dest)
     if meteo_res and "latitude" in meteo_res and "longitude" in meteo_res:
         coords = {
@@ -92,26 +121,69 @@ def resolve_destination_coordinates(destination: str) -> Optional[dict]:
     return None
 
 
+def resolve_place_coordinates(
+    place: str,
+    destination: Optional[str] = None,
+    dest_coords: Optional[dict] = None
+) -> Optional[dict]:
+    """
+    Resolve coordinates for a given place, constrained to the destination region
+    so homonyms abroad never pull the map across continents.
+    """
+    clean_place = place.strip()
+    clean_dest = destination.strip() if destination else None
+
+    if clean_dest and dest_coords is None:
+        dest_coords = resolve_destination_coordinates(clean_dest)
+
+    cache_key = f"{clean_place}::{clean_dest or ''}".lower()
+    if cache_key in _GEOCODE_CACHE:
+        cached = _GEOCODE_CACHE[cache_key]
+        if _is_within_destination(cached, dest_coords):
+            return cached
+        del _GEOCODE_CACHE[cache_key]
+
+    viewbox = None
+    if dest_coords:
+        # ~165km bounding viewbox around destination anchor
+        lat, lng = dest_coords["lat"], dest_coords["lng"]
+        viewbox = f"{lng - 1.5},{lat + 1.5},{lng + 1.5},{lat - 1.5}"
+
+    for query in _build_place_queries(clean_place, clean_dest):
+        # Prefer strictly bounded search inside viewbox when destination is known
+        res = _resolve_with_nominatim(query, viewbox=viewbox, bounded=bool(viewbox))
+        if _is_within_destination(res, dest_coords):
+            _GEOCODE_CACHE[cache_key] = res
+            return res
+
+        # If bounded returned nothing, allow unbounded only if validated within MAX_PLACE_DISTANCE_KM
+        if viewbox:
+            res = _resolve_with_nominatim(query, viewbox=viewbox, bounded=False)
+            if _is_within_destination(res, dest_coords):
+                _GEOCODE_CACHE[cache_key] = res
+                return res
+
+    return None
+
+
 @router.get("", response_model=GeocodeResult)
 def geocode_single(
     place: str = Query(..., description="Place name to geocode"),
     destination: Optional[str] = Query(None, description="Optional destination city context")
 ):
     """Geocode a single place name with optional destination context."""
-    res = resolve_place_coordinates(place, destination)
+    dest_coords = resolve_destination_coordinates(destination) if destination else None
+    res = resolve_place_coordinates(place, destination, dest_coords=dest_coords)
     if res:
         return res
 
-    # If place wasn't found but destination was given, fallback to destination coords
-    if destination:
-        dest_coords = resolve_destination_coordinates(destination)
-        if dest_coords:
-            return {
-                "lat": dest_coords["lat"],
-                "lng": dest_coords["lng"],
-                "name": f"{place} ({destination} area)",
-                "source": "destination_approx"
-            }
+    if dest_coords and destination:
+        return {
+            "lat": dest_coords["lat"],
+            "lng": dest_coords["lng"],
+            "name": f"{place} ({destination} area)",
+            "source": "destination_approx"
+        }
 
     raise HTTPException(status_code=404, detail=f"Coordinates not found for '{place}'")
 
@@ -120,7 +192,7 @@ def geocode_single(
 def geocode_batch(payload: GeocodeBatchRequest):
     """
     Batch geocode multiple places within a destination.
-    Guarantees every place gets sensible coordinates through a deterministic fallback.
+    Guarantees every place stays within the destination region using bounded lookup + radial fallback.
     """
     dest_coords: Optional[dict] = None
     if payload.destination:
@@ -129,11 +201,10 @@ def geocode_batch(payload: GeocodeBatchRequest):
     results: Dict[str, Optional[GeocodeResult]] = {}
 
     for idx, place in enumerate(payload.places):
-        coords = resolve_place_coordinates(place, payload.destination)
+        coords = resolve_place_coordinates(place, payload.destination, dest_coords=dest_coords)
 
-        # Fallback with deterministic radial jitter if exact geocode fails but destination is known
+        # Fallback with deterministic radial jitter if exact geocode fails or was rejected as out-of-region
         if not coords and dest_coords:
-            # Radial dispersion: radius ~ 600m to 1.5km
             angle = (idx * 1.37) % (2 * math.pi)
             jitter_radius = 0.006 + (idx % 4) * 0.003
             jitter_lat = dest_coords["lat"] + (math.sin(angle) * jitter_radius)
@@ -145,10 +216,7 @@ def geocode_batch(payload: GeocodeBatchRequest):
                 "source": "destination_approx"
             }
 
-        if coords:
-            results[place] = GeocodeResult(**coords)
-        else:
-            results[place] = None
+        results[place] = GeocodeResult(**coords) if coords else None
 
     dest_result = GeocodeResult(**dest_coords) if dest_coords else None
     return GeocodeBatchResponse(results=results, destination_coords=dest_result)

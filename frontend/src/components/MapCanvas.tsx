@@ -76,6 +76,10 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
   useEffect(() => {
     let isCancelled = false;
 
+    setSelectedDay(null);
+    setCoordinatesMap({});
+    setDestinationCoords(null);
+
     async function loadCoordinates() {
       if (allPlaces.length === 0) {
         setIsLoadingCoords(false);
@@ -108,7 +112,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
     return () => {
       isCancelled = true;
     };
-  }, [allPlaces, trip.destination]);
+  }, [trip._id, allPlaces, trip.destination]);
 
   // Flatten places into structured mapped list with coordinates
   const mappedPlaces: MappedPlace[] = useMemo(() => {
@@ -169,18 +173,13 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
     return mappedPlaces.filter((p) => p.dayNumber === selectedDay);
   }, [mappedPlaces, selectedDay]);
 
-  // Initialize Leaflet Map
+  // Initialize Leaflet Map once on mount and observe container size changes
   useEffect(() => {
-    if (!mapContainerRef.current) return;
-    if (mapInstanceRef.current) return; // already initialized
+    const container = mapContainerRef.current;
+    if (!container || mapInstanceRef.current) return;
 
-    // Default to India or destination
-    const defaultCenter: [number, number] = destinationCoords 
-      ? [destinationCoords.lat, destinationCoords.lng] 
-      : [28.6139, 77.2090];
-
-    const map = L.map(mapContainerRef.current, {
-      center: defaultCenter,
+    const map = L.map(container, {
+      center: [28.6139, 77.2090],
       zoom: 12,
       zoomControl: false,
     });
@@ -202,16 +201,25 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
     linesLayerRef.current = linesLayer;
     mapInstanceRef.current = map;
 
-    // Invalidate size once DOM layout is settled
-    setTimeout(() => {
-      map.invalidateSize();
-    }, 200);
+    // Keep Leaflet synchronized when layout panels or sidebar toggle resize the container
+    const resizeObserver = new ResizeObserver(() => {
+      map.invalidateSize({ pan: false });
+    });
+    resizeObserver.observe(container);
+
+    const initTimer = window.setTimeout(() => {
+      map.invalidateSize({ pan: false });
+    }, 150);
 
     return () => {
+      window.clearTimeout(initTimer);
+      resizeObserver.disconnect();
       map.remove();
       mapInstanceRef.current = null;
+      markersLayerRef.current = null;
+      linesLayerRef.current = null;
     };
-  }, [destinationCoords]);
+  }, []);
 
   // Render markers and polylines whenever filteredPlaces changes
   useEffect(() => {
