@@ -246,30 +246,60 @@ trip
 
 ---
 
+### Map Geocoding & Leaflet Rendering Hardening (Completed and Tested)
+- **Destination-Bounded Geocoding (`backend/routers/geocode.py`)**:
+  - Added destination `viewbox` (`±1.5°`), `bounded=1`, parenthetical query variants (`LMB (Lakshmi Mishthan Bhandar)`), shared `_HTTP_SESSION`, and Haversine guardrail (`MAX_PLACE_DISTANCE_KM = 250.0`) so global homonyms (e.g., Rome/Kenya matches for Jaipur places) are rejected in favor of bounded local/radial fallback coordinates.
+- **Tile Seam & Resize Lifecycle Fixes (`frontend/src/index.css` & `MapCanvas.tsx`)**:
+  - Overrode Chromium fractional-DPI white tile seams (`mix-blend-mode: normal !important`, `#e7e5e4` container background) and refactored `MapCanvas.tsx` to initialize `L.map` once with `ResizeObserver` (`map.invalidateSize({ pan: false })`) plus clean state resets on trip switch.
+
+---
+
+### OpenWeatherMap 2.5 Integration (Completed and Tested)
+- **Primary 1–5 Day Weather Provider (`providers/weather.py` & `config.py`)**:
+  - Wired `OPENWEATHER_API_KEY` from `.env` (`config.py`) to `_fetch_openweather` (`/weather` + `/forecast` 2.5 endpoints) for 1–5 day forecasts, while retaining automatic fallback to Open-Meteo for 6–16 day horizons or transient network errors.
+
+---
+
+### Direct UI Itinerary Editing (Completed and Tested)
+- **Backend Endpoint (`backend/routers/trips.py` & `schemas.py`)**:
+  - Added `PATCH /api/trips/{trip_id}/plan` validated via `ActivityItem`, `StopItem`, `DayPlanItem`, and `TripPlanUpdateRequest` schemas (`_validate_trip_oid` helper shared with `GET`/`DELETE`).
+- **Inline Timeline Controls (`frontend/src/components/ItineraryPanel.tsx`, `api.ts`, `App.tsx`)**:
+  - Added inline add (`+ Add Activity` / `+ Add Stop`), edit, remove, and Up/Down reorder actions directly inside each day card, persisted immediately to MongoDB Atlas via `updateTripPlan`.
+
+---
+
+### Rich Place Details & Opt-In Browser Geolocation Tools (Completed and Tested)
+- **`get_place_details` (`providers/maps.py` & `ai_agent.py`)**:
+  - Added `fetch_place_details(place_id=None, query=None)` calling Google Places API (New) Place Details for live `openNow`, weekday hours, phone numbers, editorial summaries, and top reviews, resolving place IDs automatically from free-text queries when omitted.
+- **`get_current_location` (`frontend/src/components/ChatPanel.tsx`, `backend/routers/chat.py`, `ai_agent.py`)**:
+  - Added opt-in `Share Location` toggle (`navigator.geolocation`) in the chat composer, forwarded `UserLocation` via `POST /api/chat`, stored request-safely via `contextvars.ContextVar("_active_user_location")` with `try...finally` cleanup, and exposed `get_current_location` (with Nominatim reverse geocoding) to the agent.
+
+---
+
 ## Current Platform Status & Verification
 
-All 5 Core Milestones are fully implemented, integrated, and verified:
-1. **Weather Intelligence Provider & Tool (`get_weather`)**: Passed (27 unit tests + stress tests)
-2. **Trip Deletion Lifecycle (`DELETE /api/trips/{id}`)**: Passed (MongoDB deletion + UI confirmation)
+All 5 Core Milestones plus the UX, Mapping, Weather & Agent Tooling upgrades are implemented, integrated, and verified:
+1. **Weather Intelligence Provider & Tool (`get_weather`)**: Passed (OpenWeatherMap 2.5 primary + Open-Meteo fallback)
+2. **Trip Lifecycle (`DELETE /api/trips/{id}` & `PATCH /api/trips/{id}/plan`)**: Passed (MongoDB CRUD + inline UI editing + confirmation modal)
 3. **Server-Side Session Persistence (`/api/sessions`)**: Passed (Atlas collection + auto-sync)
-4. **Interactive Map Canvas (`MapCanvas.tsx` & `/api/geocode`)**: Passed (Leaflet + Nominatim + 6 tests)
-5. **Itinerary Export & Polish (Markdown + Print)**: Passed (Full Vite build passing in 1.47s)
+4. **Interactive Map Canvas (`MapCanvas.tsx` & `/api/geocode`)**: Passed (bounded Leaflet geocoding + tile seam fix + resize stability)
+5. **Itinerary Export & Polish (Markdown + Print)**: Passed
+6. **Extended Agent Discovery (`get_place_details` & `get_current_location`)**: Passed (Places Details + opt-in browser GPS `ContextVar`)
 
 ### Test Verification Baseline
-- **Automated Tests**: 47/47 PASSED (`python -m unittest tests/test_weather_unit.py tests/test_trips_api.py tests/test_sessions_api.py tests/test_geocode_api.py`)
-- **Frontend Production Build**: PASSED (`cd frontend && npm run build` -> 0 errors)
+- **Automated Tests**: 58/58 PASSED (`.linuxenv/bin/python -m unittest tests/test_weather_unit.py tests/test_trips_api.py tests/test_sessions_api.py tests/test_geocode_api.py tests/test_maps_tools.py`)
+- **Frontend Production Build**: PASSED (`cd frontend && npm run build` -> 0 TypeScript or bundle errors, built in 2.27s)
 
 ---
 
 ## Next Session — Remaining Backlog
 
-### 1. Immediate Verification & Polish
-- **Live Browser UAT:** Manually verify Weather chat tool (`get_weather`), Trip deletion modal, Atlas session persistence across reloads, Leaflet Map pins/filters (`MapCanvas.tsx`), and Markdown/Print exports (`ItineraryPanel.tsx`).
-- **Direct UI Itinerary Editing:** Allow inline add/remove/reorder of activities and stops directly in `ItineraryPanel.tsx` alongside chat-driven `update_itinerary`.
-- **Production Hardening:** Restrict `allow_origins` CORS wildcard in `backend/main.py` and optionally code-split `frontend/` (to address Vite `>500 kB` chunk warning after Leaflet).
+### 1. Live Browser UAT & Build Polish
+- **Live Browser UAT:** Manually verify in the running app (`http://localhost:5173`): OpenWeather chat responses (`get_weather`), Jaipur map bounded pins & tile rendering (`MapCanvas.tsx`), inline itinerary add/edit/remove/reorder (`ItineraryPanel.tsx`), `get_place_details` ("Is Hawa Mahal open right now?"), opt-in `Share Location` + `get_current_location` ("Find coffee shops near me"), Trip deletion modal, Atlas session persistence across reloads, and Markdown/Print exports.
+- **Vite Code Splitting (Optional):** Dynamically `import()` `MapCanvas` / `leaflet` to eliminate the `>500 kB` bundle chunk warning (`558.42 kB`).
 
-### 2. Missing Features from `Traventure_Project_Plan.md`
-- **Additional Domain Tools (`ai_agent.py`):** Implement `get_place_details` (single-place hours/phone/reviews) and `get_current_location` (browser geolocation integration).
+### 2. Security, Multi-User Auth & Permissions (Deferred Phase)
+- **CORS Hardening:** Restrict `allow_origins` wildcard in `backend/main.py` before production deployment.
 - **Multi-User Auth & Isolation:** Replace hardcoded `user_id: "default"` and global sessions with authenticated user-scoped trips and sessions.
 - **Permissions / Approval Layer:** Add explicit Allow / Ask / Deny user confirmation flow before high-impact external actions or bookings.
 
