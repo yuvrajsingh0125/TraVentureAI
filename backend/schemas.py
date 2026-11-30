@@ -9,9 +9,16 @@ class ChatMessage(BaseModel):
     tool_call_id: Optional[str] = None
 
 
+class UserLocation(BaseModel):
+    lat: float = Field(..., description="Browser geolocation latitude")
+    lng: float = Field(..., description="Browser geolocation longitude")
+    accuracy: Optional[float] = Field(None, description="Optional accuracy radius in meters")
+
+
 class ChatRequest(BaseModel):
     messages: List[ChatMessage] = Field(..., description="List of messages in conversation history")
     trip_id: Optional[str] = Field(None, description="Optional active trip ID for contextual retrieval/mutations")
+    user_location: Optional[UserLocation] = Field(None, description="Optional opt-in browser GPS coordinates")
 
 
 class ChatResponse(BaseModel):

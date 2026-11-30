@@ -5,8 +5,16 @@ export interface ChatMessage {
   tool_call_id?: string;
 }
 
+export interface UserLocation {
+  lat: number;
+  lng: number;
+  accuracy?: number;
+}
+
 export interface ChatRequest {
   messages: ChatMessage[];
+  trip_id?: string;
+  user_location?: UserLocation;
 }
 
 export interface ChatResponse {

@@ -1,11 +1,25 @@
 from config import openai_client
+import contextvars
 import datetime
 import json
 import random
 import time
+import requests
 from bson import ObjectId
 from databases import db
-from providers.maps import search_places, search_nearby, compute_route
+from providers.maps import search_places, search_nearby, compute_route, fetch_place_details
+
+_active_user_location = contextvars.ContextVar("_active_user_location", default=None)
+
+
+def set_active_user_location(location):
+    """Store request-scoped browser GPS coordinates cleanly across tool turns."""
+    return _active_user_location.set(location)
+
+
+def reset_active_user_location(token):
+    """Restore previous location ContextVar token after chat turn completion."""
+    _active_user_location.reset(token)
 
 # db.select_collection('trips')
 
@@ -386,6 +400,81 @@ def get_weather(arguments):
         return f"Error retrieving weather for '{destination}': {str(e)}"
 
 
+def get_place_details(arguments):
+    """Retrieve hours, phone number, editorial summary, and reviews for a specific place."""
+    if not isinstance(arguments, dict):
+        return "Error: arguments must be a dictionary with 'place_id' or 'query'."
+    place_id = arguments.get('place_id')
+    query = arguments.get('query') or arguments.get('place_name')
+    result = fetch_place_details(place_id=place_id, query=query)
+    if isinstance(result, dict) and "error" in result:
+        return f"Error retrieving place details: {result['error']}"
+
+    lines = [f"Place Details for {result.get('name', 'Unknown')}:"]
+    if result.get('open_now') is not None:
+        lines.append(f"- Status: {'Open now' if result['open_now'] else 'Closed now'}")
+    if result.get('rating'):
+        rev_count = result.get('user_ratings_total')
+        rev_str = f" ({rev_count} reviews)" if rev_count else ""
+        lines.append(f"- Rating: {result['rating']} stars{rev_str}")
+    if result.get('price_level'):
+        lines.append(f"- Price Level: {result['price_level']}")
+    if result.get('address'):
+        lines.append(f"- Address: {result['address']}")
+    if result.get('phone'):
+        lines.append(f"- Phone: {result['phone']}")
+    if result.get('summary'):
+        lines.append(f"- Summary: {result['summary']}")
+    if result.get('opening_hours'):
+        lines.append("- Opening Hours:\n  " + "\n  ".join(result['opening_hours']))
+    if result.get('reviews'):
+        rev_lines = [f"  * {r['author']} ({r.get('rating', '?')}★): {r['text']}" for r in result['reviews']]
+        lines.append("- Recent Reviews:\n" + "\n".join(rev_lines))
+    if result.get('website'):
+        lines.append(f"- Website: {result['website']}")
+    if result.get('google_maps_url'):
+        lines.append(f"- Maps Link: {result['google_maps_url']}")
+
+    return "\n".join(lines)
+
+
+def get_current_location(arguments=None):
+    """Return user's shared browser GPS coordinates and reverse-geocoded locality if available."""
+    loc = _active_user_location.get()
+    if not loc or "lat" not in loc or "lng" not in loc:
+        return (
+            "User location is not currently shared. Ask the user to enable the "
+            "'Share Location' toggle in the chat bar or provide a city/landmark name."
+        )
+
+    lat = loc["lat"]
+    lng = loc["lng"]
+    accuracy = loc.get("accuracy")
+    lines = [
+        "Current User Location:",
+        f"- Latitude: {lat}",
+        f"- Longitude: {lng}",
+    ]
+    if accuracy is not None:
+        lines.append(f"- Accuracy: ~{round(float(accuracy))} meters")
+
+    try:
+        resp = requests.get(
+            "https://nominatim.openstreetmap.org/reverse",
+            params={"lat": lat, "lon": lng, "format": "json"},
+            headers={"User-Agent": "TraVentureAI/1.0 (Location Lookup)"},
+            timeout=3,
+        )
+        if resp.status_code == 200:
+            display_name = resp.json().get("display_name")
+            if display_name:
+                lines.append(f"- Approximate Address: {display_name}")
+    except Exception:
+        pass
+
+    return "\n".join(lines)
+
+
 # 2. Define a list of callable tools for the model
 registry = {
     'outer_trip':{'function':outer_trip,'schema':{
@@ -695,6 +784,45 @@ registry = {
             }
         }
     },
+    'get_place_details': {
+        'function': get_place_details,
+        'schema': {
+            'type': "function",
+            'function': {
+                'name': "get_place_details",
+                'description': "Get detailed information (opening hours, open-now status, phone number, editorial summary, and reviews) for a specific place using its place_id or place name query.",
+                'parameters': {
+                    'type': 'object',
+                    'properties': {
+                        'place_id': {
+                            'type': 'string',
+                            'description': 'Optional Google Place ID returned from place search.'
+                        },
+                        'query': {
+                            'type': 'string',
+                            'description': 'Place name and city to inspect (e.g. "Hawa Mahal, Jaipur"). Used if place_id is not provided.'
+                        }
+                    },
+                    'required': []
+                }
+            }
+        }
+    },
+    'get_current_location': {
+        'function': get_current_location,
+        'schema': {
+            'type': "function",
+            'function': {
+                'name': "get_current_location",
+                'description': "Retrieve the user's current geographic coordinates (latitude/longitude) and approximate locality when location sharing is enabled, ideal before calling find_nearby or get_directions for 'near me' queries.",
+                'parameters': {
+                    'type': 'object',
+                    'properties': {},
+                    'required': []
+                }
+            }
+        }
+    },
 }
 SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help users plan trips, build itineraries, discover places and hotels, and modify plans through natural conversation.
 
@@ -702,7 +830,8 @@ SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help
 - Create a new trip and generate a day-by-day itinerary
 - Show the user their current itinerary or list all existing trips
 - Modify an existing itinerary: add activities, remove activities, change activity details, or update top-level trip fields
-- Search for attractions, places to visit, hotels, and restaurants with real ratings and locations
+- Search for attractions, places to visit, hotels, and restaurants with real ratings and locations, and inspect place details (opening hours, phone, reviews)
+- Use the user's current location (when shared) to discover nearby places or routes
 - Calculate travel directions, distance, and transit time between places
 - Check live weather and multi-day forecasts using get_weather for destinations to advise on packing, clothing, activities, and optimal travel days
 
@@ -722,6 +851,10 @@ SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help
 
 **find_nearby** — Search for places or amenities around specific coordinates.
 
+**get_place_details** — Get opening hours, open status, phone number, editorial summary, and reviews for a specific landmark, restaurant, or hotel.
+
+**get_current_location** — Get the user's shared coordinates and locality for "near me" discovery or route origins. Call this first when the user asks for places near them, then pass those coordinates into `find_nearby`.
+
 **get_directions** — Calculate distance, estimated travel time, and route between two places.
 
 **get_weather** — Call this to get current weather conditions, temperatures, and 5-to-16 day daily forecasts for any destination. Use this when the user asks about weather, what to pack, the best time to visit, or when planning weather-sensitive outdoor activities.
@@ -732,7 +865,7 @@ SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help
 
 2. **Use the trip_id returned by get_itinerary.** Do not construct or guess the trip_id from memory or conversation context. Use the exact value returned by the tool.
 
-3. **Do not fabricate place, hotel, weather, or route information.** Use the maps tools (`find_places`, `find_hotels`, `find_restaurants`, `find_nearby`, `get_directions`) and weather tool (`get_weather`) for real ratings, addresses, transit times, live temperatures, and forecasts. Always consult `get_weather` when users ask about weather conditions, packing recommendations, or seasonal advice. If the user asks for something outside your current capabilities (like real-time flight bookings), say so clearly.
+3. **Do not fabricate place, hotel, weather, or route information.** Use the maps tools (`find_places`, `find_hotels`, `find_restaurants`, `find_nearby`, `get_place_details`, `get_current_location`, `get_directions`) and weather tool (`get_weather`) for real ratings, hours, phone numbers, addresses, transit times, live temperatures, and forecasts. Always consult `get_weather` when users ask about weather conditions, packing recommendations, or seasonal advice. If the user asks for something outside your current capabilities (like real-time flight bookings), say so clearly.
 
 4. **One active trip at a time.** This version of Traventure works with a single trip per conversation. Do not attempt to manage multiple trips simultaneously.
 

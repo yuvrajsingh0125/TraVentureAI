@@ -12,7 +12,7 @@ import {
   saveSession, 
   deleteSession 
 } from './api';
-import type { ChatMessage, DayPlan, Session, TripDetail, TripSummary, WorkspaceLayout } from './types';
+import type { ChatMessage, DayPlan, Session, TripDetail, TripSummary, UserLocation, WorkspaceLayout } from './types';
 import { 
   Columns2, 
   MessageSquare, 
@@ -84,6 +84,9 @@ export const App: React.FC = () => {
   const [isLoadingChat, setIsLoadingChat] = useState<boolean>(false);
   const [isLoadingTrips, setIsLoadingTrips] = useState<boolean>(false);
   const [isLoadingDetail, setIsLoadingDetail] = useState<boolean>(false);
+
+  // Opt-in browser GPS location for get_current_location / find_nearby
+  const [userLocation, setUserLocation] = useState<UserLocation | null>(null);
 
   // Active Session
   const activeSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
@@ -371,7 +374,7 @@ export const App: React.FC = () => {
 
     try {
       const previousTripCount = trips.length;
-      const response = await sendChat(nextMessages, activeTripId);
+      const response = await sendChat(nextMessages, activeTripId, userLocation);
       const assistantMessage: ChatMessage = {
         role: 'assistant',
         content: response.content,
@@ -549,6 +552,8 @@ export const App: React.FC = () => {
               <ChatPanel
                 messages={messages}
                 isLoading={isLoadingChat}
+                userLocation={userLocation}
+                onUserLocationChange={setUserLocation}
                 onSendMessage={handleSendMessage}
                 onFocusItinerary={
                   layout === 'split' ? () => setLayout('itinerary-only') : undefined

@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 from backend.schemas import ChatRequest, ChatResponse
-from ai_agent import agentic_task
+from ai_agent import agentic_task, set_active_user_location, reset_active_user_location
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -12,20 +12,34 @@ def chat_endpoint(request: ChatRequest):
     FastAPI runs standard def handlers in its background threadpool.
     """
     messages_payload = [m.model_dump(exclude_none=True) for m in request.messages]
-    
-    # If the client provides an active trip_id, attach contextual cue to last user message
-    if request.trip_id and messages_payload:
+
+    # Attach optional active trip and browser location cues to the latest user message
+    context_cues = []
+    if request.trip_id:
+        context_cues.append(f"[Active Trip Context: trip_id={request.trip_id}]")
+    if request.user_location:
+        context_cues.append(
+            f"[User Current Location: lat={request.user_location.lat}, lng={request.user_location.lng}]"
+        )
+
+    if context_cues and messages_payload:
         for idx in range(len(messages_payload) - 1, -1, -1):
             if messages_payload[idx].get("role") == "user":
                 content = messages_payload[idx].get("content") or ""
-                context_tag = f"\n\n[Active Trip Context: trip_id={request.trip_id}]"
-                if context_tag not in content:
-                    messages_payload[idx]["content"] = content + context_tag
+                for cue in context_cues:
+                    if cue not in content:
+                        content = f"{content}\n\n{cue}" if content else cue
+                messages_payload[idx]["content"] = content
                 break
 
-    result = agentic_task(messages_payload)
+    loc_dict = request.user_location.model_dump(exclude_none=True) if request.user_location else None
+    token = set_active_user_location(loc_dict)
+    try:
+        result = agentic_task(messages_payload)
+    finally:
+        reset_active_user_location(token)
+
     return ChatResponse(
         role="assistant",
         content=result.get("text", "")
     )
-

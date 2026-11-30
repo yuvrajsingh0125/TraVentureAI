@@ -9,13 +9,16 @@ import {
   Hotel, 
   Compass, 
   Navigation,
-  ChevronRight
+  ChevronRight,
+  LocateFixed
 } from 'lucide-react';
-import type { ChatMessage } from '../types';
+import type { ChatMessage, UserLocation } from '../types';
 
 interface ChatPanelProps {
   messages: ChatMessage[];
   isLoading: boolean;
+  userLocation?: UserLocation | null;
+  onUserLocationChange?: (loc: UserLocation | null) => void;
   onSendMessage: (text: string) => Promise<void>;
   onFocusItinerary?: () => void;
 }
@@ -30,12 +33,46 @@ const QUICK_PROMPTS = [
 export const ChatPanel: React.FC<ChatPanelProps> = ({
   messages,
   isLoading,
+  userLocation,
+  onUserLocationChange,
   onSendMessage,
   onFocusItinerary,
 }) => {
   const [input, setInput] = useState('');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [isLocating, setIsLocating] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const handleToggleLocation = () => {
+    if (!onUserLocationChange) return;
+    if (userLocation) {
+      onUserLocationChange(null);
+      setLocationError(null);
+      return;
+    }
+    if (!navigator.geolocation) {
+      setLocationError('Geolocation not supported in this browser.');
+      return;
+    }
+    setIsLocating(true);
+    setLocationError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        onUserLocationChange({
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+          accuracy: Math.round(pos.coords.accuracy),
+        });
+        setIsLocating(false);
+      },
+      (err) => {
+        setLocationError(err.message || 'Location permission denied.');
+        setIsLocating(false);
+      },
+      { enableHighAccuracy: false, timeout: 8000 }
+    );
+  };
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -218,13 +255,44 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             <Send className="w-3.5 h-3.5" />
           </button>
         </div>
-        <div className="flex items-center justify-between mt-2 px-1">
-          <span className="text-[10px] text-stone-400">Enter to send • Shift+Enter for new line</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 mt-2 px-1">
+          <div className="flex items-center gap-2.5">
+            <span className="text-[10px] text-stone-400">Enter to send • Shift+Enter for new line</span>
+            {onUserLocationChange && (
+              <button
+                type="button"
+                onClick={handleToggleLocation}
+                disabled={isLocating || isLoading}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors cursor-pointer ${
+                  userLocation
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    : 'bg-white text-stone-500 border-stone-200 hover:text-stone-800 hover:border-stone-300'
+                }`}
+                title={
+                  userLocation
+                    ? `Sharing coordinates (${userLocation.lat}, ${userLocation.lng}) — click to turn off`
+                    : 'Share current GPS location for "near me" discovery'
+                }
+              >
+                <LocateFixed className={`w-3 h-3 ${isLocating ? 'animate-pulse text-amber-600' : ''}`} />
+                <span>
+                  {isLocating
+                    ? 'Locating...'
+                    : userLocation
+                      ? 'Location Active'
+                      : 'Share Location'}
+                </span>
+              </button>
+            )}
+            {locationError && (
+              <span className="text-[10px] text-rose-600">{locationError}</span>
+            )}
+          </div>
           {messages.length > 0 && (
             <button
               type="button"
               onClick={() => onSendMessage('What trips do I currently have saved?')}
-              className="text-[10px] text-amber-700 hover:text-amber-800 font-semibold hover:underline"
+              className="text-[10px] text-amber-700 hover:text-amber-800 font-semibold hover:underline cursor-pointer"
             >
               Saved Trips Summary
             </button>

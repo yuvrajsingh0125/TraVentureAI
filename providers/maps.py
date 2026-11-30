@@ -6,6 +6,7 @@ GOOGLE_MAPS_API_KEY = maps_demo_key or os.getenv('MAPS_DEMO') or os.getenv('GOOG
 
 PLACES_API_URL = "https://places.googleapis.com/v1/places:searchText"
 NEARBY_API_URL = "https://places.googleapis.com/v1/places:searchNearby"
+PLACE_DETAILS_URL = "https://places.googleapis.com/v1/places"
 ROUTES_API_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
 
 PLACE_FIELD_MASK = (
@@ -18,6 +19,13 @@ PLACE_FIELD_MASK = (
     "places.priceLevel,"
     "places.googleMapsUri,"
     "places.websiteUri"
+)
+
+PLACE_DETAILS_FIELD_MASK = (
+    "id,displayName,formattedAddress,location,rating,userRatingCount,priceLevel,"
+    "nationalPhoneNumber,internationalPhoneNumber,regularOpeningHours.openNow,"
+    "regularOpeningHours.weekdayDescriptions,editorialSummary,reviews,"
+    "websiteUri,googleMapsUri"
 )
 
 PRICE_MAP = {
@@ -227,4 +235,71 @@ def compute_route(origin, destination, mode="DRIVE"):
 
     except requests.RequestException as e:
         return {"error": f"Request failed: {str(e)}"}
+
+
+def fetch_place_details(place_id=None, query=None):
+    """
+    Fetch detailed place information (opening hours, phone, summary, top reviews)
+    using Google Places API (New) Place Details.
+
+    :param place_id: Google Place ID string (optional if query is provided)
+    :param query: Free-text place query used to resolve place_id if omitted
+    :return: Normalized place details dict or {"error": ...}
+    """
+    if not GOOGLE_MAPS_API_KEY:
+        return {"error": "Google Maps API key is not configured."}
+
+    resolved_id = place_id.strip() if isinstance(place_id, str) and place_id.strip() else None
+    if not resolved_id:
+        if not isinstance(query, str) or not query.strip():
+            return {"error": "Either 'place_id' or 'query' must be provided."}
+        matches = search_places(query=query.strip(), max_results=1)
+        if isinstance(matches, dict) and "error" in matches:
+            return matches
+        if not matches:
+            return {"error": f"No place found matching '{query}'."}
+        resolved_id = matches[0].get("id")
+        if not resolved_id:
+            return {"error": f"Matched place for '{query}' has no place ID."}
+
+    headers = {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": GOOGLE_MAPS_API_KEY,
+        "X-Goog-FieldMask": PLACE_DETAILS_FIELD_MASK,
+    }
+
+    try:
+        response = requests.get(f"{PLACE_DETAILS_URL}/{resolved_id}", headers=headers, timeout=10)
+        if response.status_code != 200:
+            return {"error": f"Place Details API error (HTTP {response.status_code}): {response.text}"}
+
+        raw = response.json()
+        base = _normalize_place(raw)
+        hours_obj = raw.get("regularOpeningHours") or {}
+        summary_obj = raw.get("editorialSummary") or {}
+
+        reviews_clean = []
+        for rev in (raw.get("reviews") or [])[:3]:
+            author = (rev.get("authorAttribution") or {}).get("displayName", "Visitor")
+            text_val = (rev.get("text") or {}).get("text", "")
+            if len(text_val) > 220:
+                text_val = text_val[:217].rstrip() + "..."
+            reviews_clean.append({
+                "author": author,
+                "rating": rev.get("rating"),
+                "text": text_val,
+            })
+
+        base.update({
+            "phone": raw.get("internationalPhoneNumber") or raw.get("nationalPhoneNumber"),
+            "open_now": hours_obj.get("openNow"),
+            "opening_hours": hours_obj.get("weekdayDescriptions") or [],
+            "summary": summary_obj.get("text"),
+            "reviews": reviews_clean,
+        })
+        return base
+
+    except requests.RequestException as e:
+        return {"error": f"Request failed: {str(e)}"}
+
 

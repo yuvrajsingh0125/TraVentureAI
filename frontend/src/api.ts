@@ -1,5 +1,6 @@
 import type { 
   ChatMessage, 
+  ChatRequest,
   ChatResponse, 
   DayPlan,
   TripDetail, 
@@ -8,17 +9,22 @@ import type {
   Session,
   DeleteSessionResponse,
   GeocodeBatchResponse,
+  UserLocation,
 } from './types';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
 
 export async function sendChat(
   messages: ChatMessage[],
-  tripId?: string | null
+  tripId?: string | null,
+  userLocation?: UserLocation | null
 ): Promise<ChatResponse> {
-  const payload: { messages: ChatMessage[]; trip_id?: string } = { messages };
+  const payload: ChatRequest = { messages };
   if (tripId) {
     payload.trip_id = tripId;
+  }
+  if (userLocation) {
+    payload.user_location = userLocation;
   }
   const res = await fetch(`${API_BASE}/api/chat`, {
     method: 'POST',
