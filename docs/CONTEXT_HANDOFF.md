@@ -276,34 +276,43 @@ trip
 
 ---
 
+### Live Browser UAT, Vite Code-Splitting & Polish (Completed and Verified)
+- **Vite Code-Splitting (`frontend/src/components/ItineraryPanel.tsx`)**:
+  - Converted `MapCanvas` import to `React.lazy` + `<Suspense>`, splitting `MapCanvas` + `leaflet` into its own async chunk (`~160 kB`) and keeping the main JS bundle under `500 kB` (`~401 kB`, 0 build warnings).
+- **Map, Session Sync & Timeline Hardening (`MapCanvas.tsx`, `App.tsx`, `ItineraryPanel.tsx`, `index.css`, `ai_agent.py`)**:
+  - Added `escapeHtml()` for Leaflet popups, fixed Leaflet unmount-during-zoom race (`zoomAnimation: false` + `map.stop()` before `map.remove()`), sequenced initial session/trip sync (`syncInitialSessionsAndTrips()`), fixed stale `activeTripId` closure in `handleSendMessage`, retained inline editor state on failed `PATCH` saves, fixed `@media print` multi-page clipping, and guarded `ai_agent.py` against malformed tool-call JSON + deep recursion (`_depth >= 8`).
+- **Live Browser UAT (`http://127.0.0.1:5173`)**:
+  - Verified all 6 browser UAT test areas end-to-end in live Chrome with zero failed HTTP requests (`200`/`304`): initial load & layout switching, lazy-loaded Jaipur map pins/tiles/day filters, inline Timeline add/edit/reorder + Atlas reload persistence, OpenWeather (`get_weather`), `get_place_details`, opt-in `Share Location` timeout fallback, Markdown/Print export controls, and trip delete confirmation modal.
+- **Git Housekeeping**:
+  - Updated `origin` remote URL to `https://github.com/yuvrajsingh0125/TraVentureAI.git`.
+
+---
+
 ## Current Platform Status & Verification
 
-All 5 Core Milestones plus the UX, Mapping, Weather & Agent Tooling upgrades are implemented, integrated, and verified:
+All 5 Core Milestones plus UX, Mapping, OpenWeather, Agent Tooling, Code-Splitting, and Live Browser UAT are implemented, integrated, and verified:
 1. **Weather Intelligence Provider & Tool (`get_weather`)**: Passed (OpenWeatherMap 2.5 primary + Open-Meteo fallback)
 2. **Trip Lifecycle (`DELETE /api/trips/{id}` & `PATCH /api/trips/{id}/plan`)**: Passed (MongoDB CRUD + inline UI editing + confirmation modal)
 3. **Server-Side Session Persistence (`/api/sessions`)**: Passed (Atlas collection + auto-sync)
-4. **Interactive Map Canvas (`MapCanvas.tsx` & `/api/geocode`)**: Passed (bounded Leaflet geocoding + tile seam fix + resize stability)
-5. **Itinerary Export & Polish (Markdown + Print)**: Passed
+4. **Interactive Map Canvas (`MapCanvas.tsx` & `/api/geocode`)**: Passed (bounded Leaflet geocoding + tile seam fix + zoom-unmount fix + lazy chunk)
+5. **Itinerary Export & Polish (Markdown + Print)**: Passed (multi-page print CSS + clean filenames)
 6. **Extended Agent Discovery (`get_place_details` & `get_current_location`)**: Passed (Places Details + opt-in browser GPS `ContextVar`)
 
 ### Test Verification Baseline
-- **Automated Tests**: 58/58 PASSED (`.linuxenv/bin/python -m unittest tests/test_weather_unit.py tests/test_trips_api.py tests/test_sessions_api.py tests/test_geocode_api.py tests/test_maps_tools.py`)
-- **Frontend Production Build**: PASSED (`cd frontend && npm run build` -> 0 TypeScript or bundle errors, built in 2.27s)
+- **Automated Tests**: 95/95 PASSED across all unit, API, and stress suites (`unittest discover -s tests`)
+- **Frontend Production Build**: PASSED (`cd frontend && npm run build` -> 0 errors, 0 warnings, all JS chunks `< 500 kB`)
+- **Live Browser UAT**: PASSED (all 8 core user flows / 6 interactive test areas with 0 failed HTTP requests)
 
 ---
 
 ## Next Session — Remaining Backlog
 
-### 1. Live Browser UAT & Build Polish
-- **Live Browser UAT:** Manually verify in the running app (`http://localhost:5173`): OpenWeather chat responses (`get_weather`), Jaipur map bounded pins & tile rendering (`MapCanvas.tsx`), inline itinerary add/edit/remove/reorder (`ItineraryPanel.tsx`), `get_place_details` ("Is Hawa Mahal open right now?"), opt-in `Share Location` + `get_current_location` ("Find coffee shops near me"), Trip deletion modal, Atlas session persistence across reloads, and Markdown/Print exports.
-- **Vite Code Splitting (Optional):** Dynamically `import()` `MapCanvas` / `leaflet` to eliminate the `>500 kB` bundle chunk warning (`558.42 kB`).
-
-### 2. Security, Multi-User Auth & Permissions (Deferred Phase)
+### 1. Security, Multi-User Auth & Permissions (Next Major Phase)
 - **CORS Hardening:** Restrict `allow_origins` wildcard in `backend/main.py` before production deployment.
 - **Multi-User Auth & Isolation:** Replace hardcoded `user_id: "default"` and global sessions with authenticated user-scoped trips and sessions.
 - **Permissions / Approval Layer:** Add explicit Allow / Ask / Deny user confirmation flow before high-impact external actions or bookings.
 
-### 3. Future Expansion & Deferred Architecture
+### 2. Future Expansion & Deferred Architecture
 - **Channels & Calling:** Voice interaction, WhatsApp adapter, reminders, and outbound hotel/restaurant calling (`caller_agent.py` remains unused legacy stub).
 - **MegaDelegateAI Extraction:** Extract generic agent loop, tool runtime, and memory out of `ai_agent.py` into a standalone package.
 - **Scaling & Cleanup:** Add Redis / sliding-window memory when needed, refine `generate_itinerary` prompt quality, and archive/remove legacy Streamlit files (`app.py`, `pages/`).
