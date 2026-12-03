@@ -288,20 +288,36 @@ trip
 
 ---
 
+### Distance-Aware Planner, Stays, Flexible Dining, Budget Breakdown, Chat-Trip Sync & Instant Map (Completed and Tested)
+- **Place-First Route Loop & Clustering (`ai_agent.py`)**:
+  - `outer_trip` / `generate_itinerary` now supports optional `origin`, enforces exact integer `duration` (`1..21` days, eliminating `<4`-day silent truncations), discovers real attractions with live Google Places coordinates first, orders them as a start-to-end return-friendly loop (`_order_places_round_trip` Nearest-Neighbor + 2-opt), partitions all `duration` days cleanly with `estimatedTravelKm`, and summarizes the return path (`routeOverview`).
+- **Distance-Triggered Overnight Stay Hubs (`recommendedStays`)**:
+  - `_build_stay_hubs` detects inter-day centroid shifts `>= 25 km`, groups nights into coherent base hubs, and attaches top-rated local hotels via `search_places`.
+- **Flexible Zone-Grouped Dining (`diningOptions`)**:
+  - `_discover_zone_dining` fetches curated places to eat near each stay/route zone completely separate from the numbered day schedule—eliminating forced cross-town meal stops—while rendering them in a standalone Teal/Emerald section in `ItineraryPanel.tsx` and unnumbered Teal fork-knife pins excluded from numbered day polylines in `MapCanvas.tsx`.
+- **Structured Budget Breakdown (`budgetBreakdown`)**:
+  - `generate_itinerary` produces category-level budget estimates (`currency`, `totalEstimate`, `summary`, `categories`) rendered as stacked progress bars and category tiles in `ItineraryPanel.tsx` and included in `.md`/Print exports.
+- **Chat-Scoped Trip Synchronization (`backend/routers/chat.py`, `ai_agent.py`, `App.tsx`)**:
+  - Fixed `get_itinerary(trip_id=...)` to query `_id: ObjectId(trip_id)`, added request-scoped `_active_turn_trip_id` `ContextVar` returned in `ChatResponse.active_trip_id`, cleared `activeTrip`/`activeTripId` on `+ New Trip Chat`, and prevented dropdown previews from overwriting unrelated chat sessions.
+- **Instant Persistent Map Geocoding (`backend/routers/geocode.py`, `MapCanvas.tsx`)**:
+  - Prioritizes RAM + MongoDB `geocode_cache` and Google Places Text Search before single fast Nominatim fallback, executes batches concurrently via `ThreadPoolExecutor`, writes resolved coordinates back onto MongoDB `trips` (`trip_id`), reads inline trip coordinates on mount (~0 ms for cached/pre-geocoded trips), and deduplicates client requests.
+
+---
+
 ## Current Platform Status & Verification
 
-All 5 Core Milestones plus UX, Mapping, OpenWeather, Agent Tooling, Code-Splitting, and Live Browser UAT are implemented, integrated, and verified:
+All Core Milestones, UX upgrades, OpenWeather, Agent Tooling, Instant Maps, and Distance-Aware Route Architecture are implemented, integrated, and verified:
 1. **Weather Intelligence Provider & Tool (`get_weather`)**: Passed (OpenWeatherMap 2.5 primary + Open-Meteo fallback)
 2. **Trip Lifecycle (`DELETE /api/trips/{id}` & `PATCH /api/trips/{id}/plan`)**: Passed (MongoDB CRUD + inline UI editing + confirmation modal)
-3. **Server-Side Session Persistence (`/api/sessions`)**: Passed (Atlas collection + auto-sync)
-4. **Interactive Map Canvas (`MapCanvas.tsx` & `/api/geocode`)**: Passed (bounded Leaflet geocoding + tile seam fix + zoom-unmount fix + lazy chunk)
-5. **Itinerary Export & Polish (Markdown + Print)**: Passed (multi-page print CSS + clean filenames)
-6. **Extended Agent Discovery (`get_place_details` & `get_current_location`)**: Passed (Places Details + opt-in browser GPS `ContextVar`)
+3. **Server-Side Session Persistence (`/api/sessions`)**: Passed (Atlas collection + auto-sync + chat-scoped `active_trip_id`)
+4. **Interactive Map Canvas (`MapCanvas.tsx` & `/api/geocode`)**: Passed (Google Places + MongoDB cache + write-back + separate Dining/Stays layers + return leg)
+5. **Itinerary Export & Polish (Markdown + Print)**: Passed (multi-page print CSS + budget/stays/dining/route summary)
+6. **Distance-Aware Route, Stays, Dining & Budget Engine**: Passed (`ai_agent.py` + `ItineraryPanel.tsx`)
 
 ### Test Verification Baseline
-- **Automated Tests**: 95/95 PASSED across all unit, API, and stress suites (`unittest discover -s tests`)
-- **Frontend Production Build**: PASSED (`cd frontend && npm run build` -> 0 errors, 0 warnings, all JS chunks `< 500 kB`)
-- **Live Browser UAT**: PASSED (all 8 core user flows / 6 interactive test areas with 0 failed HTTP requests)
+- **Automated API, Maps & Planner Tests**: 35/35 PASSED (`.linuxenv/bin/python -m unittest tests/test_planner_and_geocode.py tests/test_maps_tools.py tests/test_trips_api.py tests/test_sessions_api.py tests/test_geocode_api.py -v`)
+- **Weather Tests**: Verified cleanly against OpenWeatherMap & Open-Meteo (`tests/test_weather_unit.py`)
+- **Frontend Production Build**: PASSED (`cd frontend && npm run build` -> 0 errors, 0 warnings, `index` ~414 kB + lazy `MapCanvas` ~168 kB)
 
 ---
 
