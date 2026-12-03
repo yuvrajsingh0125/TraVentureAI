@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { SessionsSidebar } from './components/SessionsSidebar';
 import { ChatPanel } from './components/ChatPanel';
 import { ItineraryPanel } from './components/ItineraryPanel';
@@ -91,6 +91,8 @@ export const App: React.FC = () => {
   // Active Session
   const activeSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
   const messages = activeSession?.messages || [];
+  const activeSessionIdRef = useRef<string>(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
 
   // Persist sessions to localStorage
   useEffect(() => {
@@ -123,75 +125,17 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Initial Mount Sync with Remote MongoDB Atlas
-  useEffect(() => {
-    let isMounted = true;
-
-    async function syncInitialSessions() {
-      try {
-        setSyncStatus('syncing');
-        const remoteSessions = await fetchSessions();
-        if (!isMounted) return;
-
-        if (Array.isArray(remoteSessions) && remoteSessions.length > 0) {
-          setSessions(remoteSessions);
-          try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(remoteSessions));
-          } catch (e) {
-            console.warn('Failed to mirror remote sessions to localStorage:', e);
-          }
-
-          const savedActiveId = localStorage.getItem(ACTIVE_SESSION_KEY);
-          if (savedActiveId && remoteSessions.some((s) => s.id === savedActiveId)) {
-            setActiveSessionId(savedActiveId);
-          } else {
-            setActiveSessionId(remoteSessions[0].id);
-          }
-          setSyncStatus('synced');
-        } else {
-          // Remote is empty, check for local migration
-          const local = loadSavedSessions();
-          const hasContent = local.some((s) => s.messages.length > 0 || s.activeTripId);
-          if (hasContent) {
-            for (const s of local) {
-              try {
-                await saveSession(s);
-              } catch (err) {
-                console.warn(`Failed to migrate local session ${s.id}:`, err);
-              }
-            }
-          } else if (local.length > 0) {
-            try {
-              await saveSession(local[0]);
-            } catch (err) {
-              console.warn('Failed to seed initial session to remote:', err);
-            }
-          }
-          setSyncStatus('synced');
-        }
-      } catch (err) {
-        console.warn('Failed to fetch remote sessions, falling back to localStorage:', err);
-        setSyncStatus('offline');
-      }
-    }
-
-    syncInitialSessions();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
   // Load specific trip detail
   const selectTrip = useCallback(async (tripId: string) => {
     setActiveTripId(tripId);
     setIsLoadingDetail(true);
 
-    // Also link activeTripId to active session
+    // Also link activeTripId to active session when changed
+    const currentSessionId = activeSessionIdRef.current;
     const nowIso = new Date().toISOString();
     setSessions((prev) =>
       prev.map((s) => {
-        if (s.id === activeSessionId) {
+        if (s.id === currentSessionId && s.activeTripId !== tripId) {
           const updated = { ...s, activeTripId: tripId, updatedAt: nowIso };
           persistSessionRemote(updated);
           return updated;
@@ -208,7 +152,7 @@ export const App: React.FC = () => {
     } finally {
       setIsLoadingDetail(false);
     }
-  }, [activeSessionId, persistSessionRemote]);
+  }, [persistSessionRemote]);
 
 
   // Fetch all trips and optionally select initial/newest
@@ -291,12 +235,70 @@ export const App: React.FC = () => {
     [activeTripId]
   );
 
-  // Initial load
+  // Initial mount: sync sessions from Atlas first, then load matching activeTripId
   useEffect(() => {
-    const timer = setTimeout(() => {
-      loadTrips(activeSession?.activeTripId || undefined);
-    }, 0);
-    return () => clearTimeout(timer);
+    let isMounted = true;
+
+    async function syncInitialSessionsAndTrips() {
+      let resolvedTripId: string | undefined = activeSession?.activeTripId || undefined;
+      try {
+        setSyncStatus('syncing');
+        const remoteSessions = await fetchSessions();
+        if (!isMounted) return;
+
+        if (Array.isArray(remoteSessions) && remoteSessions.length > 0) {
+          setSessions(remoteSessions);
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(remoteSessions));
+          } catch (e) {
+            console.warn('Failed to mirror remote sessions to localStorage:', e);
+          }
+
+          const savedActiveId = localStorage.getItem(ACTIVE_SESSION_KEY);
+          const targetSession =
+            (savedActiveId && remoteSessions.find((s) => s.id === savedActiveId)) ||
+            remoteSessions[0];
+          activeSessionIdRef.current = targetSession.id;
+          setActiveSessionId(targetSession.id);
+          resolvedTripId = targetSession.activeTripId || undefined;
+          setSyncStatus('synced');
+        } else {
+          // Remote is empty, check for local migration
+          const local = loadSavedSessions();
+          const hasContent = local.some((s) => s.messages.length > 0 || s.activeTripId);
+          if (hasContent) {
+            for (const s of local) {
+              try {
+                await saveSession(s);
+              } catch (err) {
+                console.warn(`Failed to migrate local session ${s.id}:`, err);
+              }
+            }
+          } else if (local.length > 0) {
+            try {
+              await saveSession(local[0]);
+            } catch (err) {
+              console.warn('Failed to seed initial session to remote:', err);
+            }
+          }
+          resolvedTripId = local[0]?.activeTripId || undefined;
+          setSyncStatus('synced');
+        }
+      } catch (err) {
+        console.warn('Failed to fetch remote sessions, falling back to localStorage:', err);
+        setSyncStatus('offline');
+      }
+
+      if (isMounted) {
+        await loadTrips(resolvedTripId);
+      }
+    }
+
+    syncInitialSessionsAndTrips();
+
+    return () => {
+      isMounted = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -371,6 +373,7 @@ export const App: React.FC = () => {
     persistSessionRemote(userUpdatedSession);
 
     setIsLoadingChat(true);
+    let resolvedTripId = activeTripId;
 
     try {
       const previousTripCount = trips.length;
@@ -398,8 +401,10 @@ export const App: React.FC = () => {
 
       if (freshTrips.length > previousTripCount) {
         const newestTrip = freshTrips[freshTrips.length - 1];
+        resolvedTripId = newestTrip._id;
         await selectTrip(newestTrip._id);
       } else if (activeTripId) {
+        resolvedTripId = activeTripId;
         await selectTrip(activeTripId);
       }
     } catch (err) {
@@ -425,7 +430,7 @@ export const App: React.FC = () => {
       setIsLoadingChat(false);
       // Ensure canvas is re-synced with Atlas even if client experienced socket drops
       try {
-        await loadTrips(activeTripId || undefined);
+        await loadTrips(resolvedTripId || undefined);
       } catch (e) {
         console.warn('Post-turn canvas sync failed:', e);
       }

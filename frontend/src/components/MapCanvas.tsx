@@ -41,6 +41,15 @@ function getDayColor(dayNum: number) {
   return DAY_COLORS[idx];
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
@@ -182,6 +191,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
       center: [28.6139, 77.2090],
       zoom: 12,
       zoomControl: false,
+      zoomAnimation: false,
     });
 
     // Add zoom control to top-right
@@ -214,6 +224,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
     return () => {
       window.clearTimeout(initTimer);
       resizeObserver.disconnect();
+      map.stop();
       map.remove();
       mapInstanceRef.current = null;
       markersLayerRef.current = null;
@@ -285,25 +296,29 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
 
       // Clean HTML popup
       const googleMapsQuery = encodeURIComponent(`${p.place}, ${trip.destination || ''}`);
+      const safePlace = escapeHtml(p.place);
+      const safeTime = p.time ? escapeHtml(p.time) : '';
+      const safeType = p.type ? escapeHtml(p.type) : '';
+      const safeReason = p.reason ? escapeHtml(p.reason) : '';
       const popupContent = `
         <div style="font-family: inherit; font-size: 12px; max-width: 260px; padding: 2px 0;">
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;">
             <span style="background: ${color.hex}; color: #fff; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px;">
               Day ${p.dayNumber} • Step ${p.stepIndex}
             </span>
-            ${p.time ? `<span style="color: #78716c; font-size: 11px; font-weight: 600;">${p.time}</span>` : ''}
+            ${safeTime ? `<span style="color: #78716c; font-size: 11px; font-weight: 600;">${safeTime}</span>` : ''}
           </div>
           <h4 style="margin: 4px 0 2px 0; font-weight: 700; font-size: 13px; color: #1c1917;">
-            ${p.place}
+            ${safePlace}
           </h4>
-          ${p.type ? `
+          ${safeType ? `
             <div style="display: inline-block; margin-bottom: 6px; padding: 1px 6px; background: #f5f5f4; border: 1px solid #e7e5e4; border-radius: 4px; font-size: 10px; font-weight: 600; color: #57534e;">
-              ${p.type}
+              ${safeType}
             </div>
           ` : ''}
-          ${p.reason ? `
+          ${safeReason ? `
             <p style="margin: 0 0 8px 0; color: #57534e; font-size: 11px; line-height: 1.4;">
-              ${p.reason}
+              ${safeReason}
             </p>
           ` : ''}
           <div style="border-top: 1px solid #e7e5e4; padding-top: 6px; margin-top: 4px;">
@@ -428,7 +443,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
       {geocodeError && (
         <div className="px-4 py-2 bg-amber-50 border-b border-amber-200/80 text-amber-800 text-[11px] flex items-center gap-2">
           <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-          <span>Note: Some coordinates approximated based on destination ({trip.destination}).</span>
+          <span>Geocoding failed — displaying fallback/no pins ({geocodeError}).</span>
         </div>
       )}
 

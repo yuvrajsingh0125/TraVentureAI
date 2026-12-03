@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { 
   Calendar, 
   MapPin, 
@@ -28,7 +28,8 @@ import {
   Check
 } from 'lucide-react';
 import type { Activity, DayPlan, Stop, TripDetail, TripSummary } from '../types';
-import { MapCanvas } from './MapCanvas';
+
+const MapCanvas = lazy(() => import('./MapCanvas').then((m) => ({ default: m.MapCanvas })));
 
 interface ItineraryPanelProps {
   trips: TripSummary[];
@@ -154,14 +155,16 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
     setPlanEditError(null);
   }, [activeTripId]);
 
-  const applyPlanChange = async (nextPlan: DayPlan[]) => {
-    if (!activeTrip || !onUpdateTripPlan) return;
+  const applyPlanChange = async (nextPlan: DayPlan[]): Promise<boolean> => {
+    if (!activeTrip || !onUpdateTripPlan) return false;
     setIsSavingPlan(true);
     setPlanEditError(null);
     try {
       await onUpdateTripPlan(activeTrip._id, nextPlan);
+      return true;
     } catch (err) {
       setPlanEditError(err instanceof Error ? err.message : 'Failed to save itinerary changes');
+      return false;
     } finally {
       setIsSavingPlan(false);
     }
@@ -244,8 +247,10 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
       return list.map((entry, idx) => (idx === editingItem.index ? cleanItem : entry));
     });
 
-    await applyPlanChange(nextPlan);
-    setEditingItem(null);
+    const ok = await applyPlanChange(nextPlan);
+    if (ok) {
+      setEditingItem(null);
+    }
   };
 
   const renderItemEditor = () => {
@@ -372,7 +377,7 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    const slug = (activeTrip.title || 'itinerary').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 32);
+    const slug = (activeTrip.title || 'itinerary').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 32).replace(/^_+|_+$/g, '') || 'trip';
     link.href = url;
     link.download = `${slug}_itinerary.md`;
     document.body.appendChild(link);
@@ -417,7 +422,7 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
           <div>
             <h2 className="text-xs font-bold text-stone-900 tracking-tight">Active Itinerary Canvas</h2>
             <p className="text-[11px] text-stone-500">
-              {trips.length} saved itinerary{trips.length === 1 ? '' : 'ies'} in Atlas
+              {trips.length} saved {trips.length === 1 ? 'itinerary' : 'itineraries'} in Atlas
             </p>
           </div>
         </div>
@@ -557,7 +562,16 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
           </div>
         ) : viewMode === 'map' ? (
           <div className="h-full min-h-[540px]">
-            <MapCanvas trip={activeTrip} />
+            <Suspense
+              fallback={
+                <div className="h-full min-h-[540px] flex flex-col items-center justify-center bg-white border border-stone-200/90 rounded-2xl text-stone-400 gap-2.5">
+                  <RefreshCw className="w-6 h-6 animate-spin text-amber-600" />
+                  <span className="text-xs font-semibold text-stone-600">Loading interactive map...</span>
+                </div>
+              }
+            >
+              <MapCanvas trip={activeTrip} />
+            </Suspense>
           </div>
         ) : (
           <div className="space-y-6 max-w-4xl mx-auto print-full-width">

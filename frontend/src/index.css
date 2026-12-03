@@ -110,6 +110,21 @@
     display: none !important;
   }
 
+  html,
+  body,
+  #root,
+  #root > div,
+  #root > div > div,
+  main,
+  .traventure-itinerary-panel,
+  .traventure-itinerary-panel > div,
+  .print-full-width {
+    display: block !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
   body {
     background: #ffffff !important;
     color: #1c1917 !important;

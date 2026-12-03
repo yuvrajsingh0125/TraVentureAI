@@ -889,7 +889,13 @@ for tool in registry:
     tools.append(registry[tool]['schema'])
     
 
-def agentic_task(input_list):
+def agentic_task(input_list, _depth=0):
+    if _depth >= 8:
+        return {
+            'role': 'assistant',
+            'text': "I reached the maximum tool-calling depth for this turn. Please try breaking your request into smaller steps."
+        }
+
     # Ensure system prompt is present at the beginning of the messages list
     if not input_list or input_list[0].get('role') != 'system':
         input_list.insert(0, {'role': 'system', 'content': SYSTEM_PROMPT})
@@ -962,7 +968,17 @@ def agentic_task(input_list):
                 for tool_call in tool_calls:
                     tool_id = tool_call.get('id')
                     tool_name = tool_call['function']['name']
-                    tool_arguments = json.loads(tool_call['function']['arguments'])
+                    raw_args = tool_call['function'].get('arguments') or "{}"
+                    try:
+                        tool_arguments = json.loads(raw_args)
+                    except json.JSONDecodeError as e:
+                        print(f"[WARN] Invalid JSON arguments for tool '{tool_name}': {e}")
+                        input_list.append({
+                            'role': 'tool',
+                            'tool_call_id': tool_id,
+                            'content': f"Error: Invalid JSON arguments for tool '{tool_name}': {str(e)}"
+                        })
+                        continue
                     print(f"[LOG]Tool name: {tool_name}, Tool arguments: {tool_arguments}")
 
                     if tool_name in registry:
@@ -980,7 +996,7 @@ def agentic_task(input_list):
                     })
 
                 # 3. Call the model again with the tool results so it can respond to the user
-                return agentic_task(input_list)
+                return agentic_task(input_list, _depth=_depth + 1)
             else:
                 unexpected_errors = [
                     "I received an unexpected response from the model.",
