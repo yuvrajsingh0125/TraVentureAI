@@ -1,6 +1,13 @@
 from fastapi import APIRouter
 from backend.schemas import ChatRequest, ChatResponse
-from ai_agent import agentic_task, set_active_user_location, reset_active_user_location
+from ai_agent import (
+    agentic_task,
+    set_active_user_location,
+    reset_active_user_location,
+    set_active_turn_trip_id,
+    reset_active_turn_trip_id,
+    get_active_turn_trip_id,
+)
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -33,13 +40,18 @@ def chat_endpoint(request: ChatRequest):
                 break
 
     loc_dict = request.user_location.model_dump(exclude_none=True) if request.user_location else None
-    token = set_active_user_location(loc_dict)
+    loc_token = set_active_user_location(loc_dict)
+    trip_token = set_active_turn_trip_id(None)
+    resolved_trip_id = None
     try:
         result = agentic_task(messages_payload)
+        resolved_trip_id = get_active_turn_trip_id()
     finally:
-        reset_active_user_location(token)
+        reset_active_turn_trip_id(trip_token)
+        reset_active_user_location(loc_token)
 
     return ChatResponse(
         role="assistant",
-        content=result.get("text", "")
+        content=result.get("text", ""),
+        active_trip_id=resolved_trip_id,
     )

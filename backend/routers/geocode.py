@@ -1,10 +1,16 @@
+import concurrent.futures
+import logging
 import math
 import re
-import logging
-from typing import Optional, Dict, List
+import threading
+import time
+from typing import Dict, List, Optional
 import requests
+from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Query
-from backend.schemas import GeocodeResult, GeocodeBatchRequest, GeocodeBatchResponse
+from backend.schemas import GeocodeBatchRequest, GeocodeBatchResponse, GeocodeResult
+from databases import db
+from providers.maps import GOOGLE_MAPS_API_KEY, search_places
 from providers.weather import geocode_location as weather_geocode
 
 logger = logging.getLogger(__name__)
@@ -13,13 +19,25 @@ router = APIRouter(prefix="/api/geocode", tags=["geocode"])
 
 # Fast in-memory cache for coordinates: { normalized_query: dict }
 _GEOCODE_CACHE: Dict[str, dict] = {}
+# Negative-lookup TTL cache so repeated generic names don't burn external timeouts every toggle
+_NEGATIVE_CACHE: Dict[str, float] = {}
+_NEGATIVE_TTL_SECONDS = 120.0
+_CACHE_LOCK = threading.Lock()
 
-# Reuse TCP/TLS session across batch calls
-_HTTP_SESSION = requests.Session()
-_HTTP_SESSION.headers.update({"User-Agent": "TraVentureAI/1.0 (Travel Assistant Map Canvas)"})
+# Thread-local HTTP session for safe concurrent batch geocoding
+_THREAD_LOCAL = threading.local()
 
-# Guardrail against out-of-region / wrong-continent Nominatim matches (e.g., restaurant names matching abroad)
-MAX_PLACE_DISTANCE_KM = 250.0
+# Guardrail against out-of-region / wrong-continent matches while supporting statewide road trips
+MAX_PLACE_DISTANCE_KM = 350.0
+
+
+def _get_http_session() -> requests.Session:
+    session = getattr(_THREAD_LOCAL, "http_session", None)
+    if session is None:
+        session = requests.Session()
+        session.headers.update({"User-Agent": "TraVentureAI/1.0 (Travel Assistant Map Canvas)"})
+        _THREAD_LOCAL.http_session = session
+    return session
 
 
 def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -42,6 +60,97 @@ def _is_within_destination(candidate: Optional[dict], dest_coords: Optional[dict
     return dist <= MAX_PLACE_DISTANCE_KM
 
 
+def _cache_get(cache_key: str) -> Optional[dict]:
+    """Read coordinates from RAM first, then persistent MongoDB geocode_cache."""
+    with _CACHE_LOCK:
+        if cache_key in _GEOCODE_CACHE:
+            return _GEOCODE_CACHE[cache_key]
+        neg_ts = _NEGATIVE_CACHE.get(cache_key)
+        if neg_ts is not None:
+            if (time.time() - neg_ts) < _NEGATIVE_TTL_SECONDS:
+                return {"__miss__": True}
+            del _NEGATIVE_CACHE[cache_key]
+
+    try:
+        doc = db["geocode_cache"].find_one({"key": cache_key}, {"_id": 0, "value": 1})
+        if doc and isinstance(doc.get("value"), dict):
+            with _CACHE_LOCK:
+                _GEOCODE_CACHE[cache_key] = doc["value"]
+            return doc["value"]
+    except Exception:
+        pass
+    return None
+
+
+def _cache_set(cache_key: str, value: dict) -> None:
+    """Store resolved coordinates in both RAM and MongoDB geocode_cache."""
+    with _CACHE_LOCK:
+        _NEGATIVE_CACHE.pop(cache_key, None)
+        _GEOCODE_CACHE[cache_key] = value
+    try:
+        db["geocode_cache"].update_one(
+            {"key": cache_key},
+            {"$set": {"key": cache_key, "value": value}},
+            upsert=True,
+        )
+    except Exception:
+        pass
+
+
+def _cache_miss(cache_key: str) -> None:
+    with _CACHE_LOCK:
+        _NEGATIVE_CACHE[cache_key] = time.time()
+
+
+def _place_tokens_match(clean_place: str, clean_dest: Optional[str], candidate_name: str) -> bool:
+    """Reject fuzzy city-center fallbacks from Places Text Search when query tokens don't match candidate."""
+    dest_tokens = set(re.findall(r"[a-z0-9]{3,}", (clean_dest or "").lower()))
+    place_tokens = [t for t in re.findall(r"[a-z0-9]{3,}", clean_place.lower()) if t not in dest_tokens]
+    if not place_tokens:
+        return True
+    haystack = candidate_name.lower()
+    return any(tok in haystack for tok in place_tokens)
+
+
+def _resolve_with_google_places(
+    clean_place: str,
+    clean_dest: Optional[str],
+    queries: List[str],
+    dest_coords: Optional[dict] = None,
+) -> Optional[dict]:
+    """Resolve real landmark/dining coordinates quickly using Google Places Text Search."""
+    if not GOOGLE_MAPS_API_KEY:
+        return None
+
+    loc_bias = None
+    if dest_coords:
+        loc_bias = {
+            "latitude": dest_coords["lat"],
+            "longitude": dest_coords["lng"],
+            "radius": 50000.0,
+        }
+
+    for query in queries:
+        matches = search_places(query=query, location=loc_bias, max_results=1)
+        if isinstance(matches, list) and len(matches) > 0:
+            first = matches[0]
+            loc = first.get("location") or {}
+            lat, lng = loc.get("latitude"), loc.get("longitude")
+            matched_name = first.get("name") or query
+            if lat is not None and lng is not None:
+                if not _place_tokens_match(clean_place, clean_dest, matched_name):
+                    continue
+                candidate = {
+                    "lat": float(lat),
+                    "lng": float(lng),
+                    "name": matched_name,
+                    "source": "google_places",
+                }
+                if _is_within_destination(candidate, dest_coords):
+                    return candidate
+    return None
+
+
 def _resolve_with_nominatim(
     query: str,
     viewbox: Optional[str] = None,
@@ -55,7 +164,7 @@ def _resolve_with_nominatim(
         if bounded:
             params["bounded"] = 1
     try:
-        resp = _HTTP_SESSION.get(url, params=params, timeout=5)
+        resp = _get_http_session().get(url, params=params, timeout=3)
         if resp.status_code == 200:
             data = resp.json()
             if isinstance(data, list) and len(data) > 0:
@@ -96,17 +205,14 @@ def _build_place_queries(clean_place: str, clean_dest: Optional[str]) -> List[st
 
 
 def resolve_destination_coordinates(destination: str) -> Optional[dict]:
-    """Resolve coordinates for destination city/area using Nominatim or Open-Meteo."""
+    """Resolve coordinates for destination city/area using cache, Google Places, Open-Meteo, or Nominatim."""
     clean_dest = destination.strip()
     cache_key = f"__dest__{clean_dest}".lower()
-    if cache_key in _GEOCODE_CACHE:
-        return _GEOCODE_CACHE[cache_key]
+    cached = _cache_get(cache_key)
+    if cached and not cached.get("__miss__"):
+        return cached
 
-    res = _resolve_with_nominatim(clean_dest)
-    if res:
-        _GEOCODE_CACHE[cache_key] = res
-        return res
-
+    # Open-Meteo geocoder is fast, free, and avoids Nominatim rate-limit stalls
     meteo_res = weather_geocode(clean_dest)
     if meteo_res and "latitude" in meteo_res and "longitude" in meteo_res:
         coords = {
@@ -115,8 +221,18 @@ def resolve_destination_coordinates(destination: str) -> Optional[dict]:
             "name": f"{meteo_res.get('name', clean_dest)}, {meteo_res.get('country', '')}".strip(", "),
             "source": "open-meteo"
         }
-        _GEOCODE_CACHE[cache_key] = coords
+        _cache_set(cache_key, coords)
         return coords
+
+    gp_res = _resolve_with_google_places(clean_dest, None, [clean_dest], dest_coords=None)
+    if gp_res:
+        _cache_set(cache_key, gp_res)
+        return gp_res
+
+    res = _resolve_with_nominatim(clean_dest)
+    if res:
+        _cache_set(cache_key, res)
+        return res
 
     return None
 
@@ -127,8 +243,8 @@ def resolve_place_coordinates(
     dest_coords: Optional[dict] = None
 ) -> Optional[dict]:
     """
-    Resolve coordinates for a given place, constrained to the destination region
-    so homonyms abroad never pull the map across continents.
+    Resolve coordinates for a given place, prioritizing RAM/Mongo cache and Google Places
+    while keeping all results strictly within the destination region.
     """
     clean_place = place.strip()
     clean_dest = destination.strip() if destination else None
@@ -137,33 +253,75 @@ def resolve_place_coordinates(
         dest_coords = resolve_destination_coordinates(clean_dest)
 
     cache_key = f"{clean_place}::{clean_dest or ''}".lower()
-    if cache_key in _GEOCODE_CACHE:
-        cached = _GEOCODE_CACHE[cache_key]
+    cached = _cache_get(cache_key)
+    if cached:
+        if cached.get("__miss__"):
+            return None
         if _is_within_destination(cached, dest_coords):
             return cached
-        del _GEOCODE_CACHE[cache_key]
+        with _CACHE_LOCK:
+            _GEOCODE_CACHE.pop(cache_key, None)
 
+    queries = _build_place_queries(clean_place, clean_dest)
+
+    # Tier 1: Google Places Text Search (accurate landmark/restaurant coordinates, ~0.25s)
+    gp_res = _resolve_with_google_places(clean_place, clean_dest, queries, dest_coords=dest_coords)
+    if gp_res:
+        _cache_set(cache_key, gp_res)
+        return gp_res
+
+    # Tier 2: Single fast bounded Nominatim lookup as fallback
     viewbox = None
     if dest_coords:
-        # ~165km bounding viewbox around destination anchor
         lat, lng = dest_coords["lat"], dest_coords["lng"]
-        viewbox = f"{lng - 1.5},{lat + 1.5},{lng + 1.5},{lat - 1.5}"
+        viewbox = f"{lng - 2.0},{lat + 2.0},{lng + 2.0},{lat - 2.0}"
 
-    for query in _build_place_queries(clean_place, clean_dest):
-        # Prefer strictly bounded search inside viewbox when destination is known
-        res = _resolve_with_nominatim(query, viewbox=viewbox, bounded=bool(viewbox))
+    if queries:
+        res = _resolve_with_nominatim(queries[0], viewbox=viewbox, bounded=bool(viewbox))
         if _is_within_destination(res, dest_coords):
-            _GEOCODE_CACHE[cache_key] = res
+            _cache_set(cache_key, res)
             return res
 
-        # If bounded returned nothing, allow unbounded only if validated within MAX_PLACE_DISTANCE_KM
-        if viewbox:
-            res = _resolve_with_nominatim(query, viewbox=viewbox, bounded=False)
-            if _is_within_destination(res, dest_coords):
-                _GEOCODE_CACHE[cache_key] = res
-                return res
-
+    _cache_miss(cache_key)
     return None
+
+
+def _persist_trip_coordinates(
+    trip_id: str,
+    resolved_map: Dict[str, dict],
+    dest_coords: Optional[dict],
+) -> None:
+    """Persist resolved item & destination coordinates onto the MongoDB trip document."""
+    if not trip_id or not ObjectId.is_valid(trip_id):
+        return
+    try:
+        oid = ObjectId(trip_id)
+        doc = db["trips"].find_one({"_id": oid})
+        if not doc:
+            return
+
+        trip_plan = doc.get("tripPlan") or []
+        changed = False
+        for day in trip_plan:
+            for item in (day.get("activities") or []) + (day.get("stops") or []):
+                place_name = item.get("place")
+                coords = resolved_map.get(place_name) if place_name else None
+                if coords and (item.get("lat") != coords["lat"] or item.get("lng") != coords["lng"]):
+                    item["lat"] = coords["lat"]
+                    item["lng"] = coords["lng"]
+                    item["geocodeSource"] = coords.get("source")
+                    changed = True
+
+        update_fields: Dict[str, object] = {}
+        if changed:
+            update_fields["tripPlan"] = trip_plan
+        if dest_coords and doc.get("destinationCoords") != dest_coords:
+            update_fields["destinationCoords"] = dest_coords
+
+        if update_fields:
+            db["trips"].update_one({"_id": oid}, {"$set": update_fields})
+    except Exception as exc:
+        logger.warning(f"Failed persisting trip coordinates for {trip_id}: {exc}")
 
 
 @router.get("", response_model=GeocodeResult)
@@ -191,17 +349,35 @@ def geocode_single(
 @router.post("/batch", response_model=GeocodeBatchResponse)
 def geocode_batch(payload: GeocodeBatchRequest):
     """
-    Batch geocode multiple places within a destination.
-    Guarantees every place stays within the destination region using bounded lookup + radial fallback.
+    Batch geocode multiple places within a destination concurrently.
+    Persists newly resolved coordinates back to MongoDB when trip_id is supplied.
     """
     dest_coords: Optional[dict] = None
     if payload.destination:
         dest_coords = resolve_destination_coordinates(payload.destination)
 
+    unique_places = list(dict.fromkeys(payload.places))
+    resolved_raw: Dict[str, Optional[dict]] = {}
+
+    if unique_places:
+        workers = min(5, len(unique_places))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            future_map = {
+                pool.submit(resolve_place_coordinates, place, payload.destination, dest_coords): place
+                for place in unique_places
+            }
+            for fut in concurrent.futures.as_completed(future_map):
+                place = future_map[fut]
+                try:
+                    resolved_raw[place] = fut.result()
+                except Exception:
+                    resolved_raw[place] = None
+
     results: Dict[str, Optional[GeocodeResult]] = {}
+    persist_map: Dict[str, dict] = {}
 
     for idx, place in enumerate(payload.places):
-        coords = resolve_place_coordinates(place, payload.destination, dest_coords=dest_coords)
+        coords = resolved_raw.get(place)
 
         # Fallback with deterministic radial jitter if exact geocode fails or was rejected as out-of-region
         if not coords and dest_coords:
@@ -217,6 +393,11 @@ def geocode_batch(payload: GeocodeBatchRequest):
             }
 
         results[place] = GeocodeResult(**coords) if coords else None
+        if coords:
+            persist_map[place] = coords
+
+    if payload.trip_id and persist_map:
+        _persist_trip_coordinates(payload.trip_id, persist_map, dest_coords)
 
     dest_result = GeocodeResult(**dest_coords) if dest_coords else None
     return GeocodeBatchResponse(results=results, destination_coords=dest_result)

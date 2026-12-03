@@ -31,6 +31,7 @@ def _serialize_trip(doc, include_plan=False):
         "_id": str(doc.get("_id")),
         "title": doc.get("title") or f"Trip to {doc.get('destination', 'Unknown')}",
         "destination": doc.get("destination"),
+        "origin": doc.get("origin"),
         "duration": doc.get("duration"),
         "budget": doc.get("budget"),
         "status": doc.get("status", "planning"),
@@ -41,8 +42,16 @@ def _serialize_trip(doc, include_plan=False):
 
     if include_plan:
         serialized["tripPlan"] = doc.get("tripPlan", [])
-        if "description" in doc:
-            serialized["description"] = doc.get("description")
+        for optional_key in (
+            "description",
+            "budgetBreakdown",
+            "diningOptions",
+            "recommendedStays",
+            "routeOverview",
+            "destinationCoords",
+        ):
+            if optional_key in doc and doc.get(optional_key) is not None:
+                serialized[optional_key] = doc.get(optional_key)
 
     return serialized
 

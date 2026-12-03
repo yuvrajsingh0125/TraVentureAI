@@ -82,6 +82,7 @@ def search_places(query, place_type=None, location=None, max_results=5):
 
     payload = {
         "textQuery": query,
+        "languageCode": "en",
         "pageSize": min(max(int(max_results), 1), 20)
     }
 

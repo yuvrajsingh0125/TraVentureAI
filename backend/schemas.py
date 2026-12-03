@@ -24,6 +24,10 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     role: str = "assistant"
     content: str
+    active_trip_id: Optional[str] = Field(
+        None,
+        description="Trip ID created, retrieved, or updated during this chat turn",
+    )
 
 
 class TripDeleteResponse(BaseModel):
@@ -59,6 +63,7 @@ class GeocodeResult(BaseModel):
 class GeocodeBatchRequest(BaseModel):
     places: List[str] = Field(..., description="List of place or attraction names to geocode")
     destination: Optional[str] = Field(None, description="Optional city or destination area context")
+    trip_id: Optional[str] = Field(None, description="Optional trip ID to persist resolved coordinates back to MongoDB")
 
 
 class GeocodeBatchResponse(BaseModel):
@@ -72,6 +77,9 @@ class ActivityItem(BaseModel):
     time: Optional[str] = None
     type: Optional[str] = None
     reason: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    geocodeSource: Optional[str] = None
 
 
 class StopItem(BaseModel):
@@ -79,14 +87,82 @@ class StopItem(BaseModel):
     place: str = Field(..., min_length=1, description="Stop or dining venue name")
     time: Optional[str] = None
     type: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    geocodeSource: Optional[str] = None
 
 
 class DayPlanItem(BaseModel):
     model_config = ConfigDict(extra="allow")
     dayNumber: int = Field(..., ge=1, description="1-based day number")
     dayType: Optional[str] = None
+    hubArea: Optional[str] = None
+    estimatedTravelKm: Optional[float] = None
+    dayRole: Optional[str] = None
     activities: List[ActivityItem] = Field(default_factory=list)
     stops: List[StopItem] = Field(default_factory=list)
+
+
+class BudgetCategoryItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    category: str
+    estimatedAmount: str
+    percentage: Optional[float] = None
+    notes: Optional[str] = None
+
+
+class BudgetBreakdown(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    currency: Optional[str] = None
+    totalEstimate: Optional[str] = None
+    summary: Optional[str] = None
+    categories: List[BudgetCategoryItem] = Field(default_factory=list)
+
+
+class DiningOptionItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    name: str
+    area: Optional[str] = None
+    dayNumbers: List[int] = Field(default_factory=list)
+    cuisine: Optional[str] = None
+    priceLevel: Optional[str] = None
+    rating: Optional[float] = None
+    address: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    googleMapsUrl: Optional[str] = None
+
+
+class StayHotelItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    name: str
+    rating: Optional[float] = None
+    priceLevel: Optional[str] = None
+    address: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    googleMapsUrl: Optional[str] = None
+
+
+class RecommendedStayHub(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    hubArea: str
+    dayNumbers: List[int] = Field(default_factory=list)
+    nightsLabel: Optional[str] = None
+    distanceFromPreviousKm: Optional[float] = None
+    reason: Optional[str] = None
+    centerLat: Optional[float] = None
+    centerLng: Optional[float] = None
+    hotels: List[StayHotelItem] = Field(default_factory=list)
+
+
+class RouteOverview(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    startHub: Optional[str] = None
+    endHub: Optional[str] = None
+    originCoords: Optional[GeocodeResult] = None
+    returnDistanceKm: Optional[float] = None
+    returnGuidance: Optional[str] = None
 
 
 class TripPlanUpdateRequest(BaseModel):

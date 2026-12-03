@@ -2,7 +2,9 @@ from config import openai_client
 import contextvars
 import datetime
 import json
+import math
 import random
+import re
 import time
 import requests
 from bson import ObjectId
@@ -10,6 +12,7 @@ from databases import db
 from providers.maps import search_places, search_nearby, compute_route, fetch_place_details
 
 _active_user_location = contextvars.ContextVar("_active_user_location", default=None)
+_active_turn_trip_id = contextvars.ContextVar("_active_turn_trip_id", default=None)
 
 
 def set_active_user_location(location):
@@ -21,7 +24,401 @@ def reset_active_user_location(token):
     """Restore previous location ContextVar token after chat turn completion."""
     _active_user_location.reset(token)
 
+
+def set_active_turn_trip_id(trip_id):
+    """Store request-scoped active trip ID touched/retrieved during chat turn."""
+    return _active_turn_trip_id.set(trip_id)
+
+
+def reset_active_turn_trip_id(token):
+    """Restore previous turn trip ContextVar token after chat turn completion."""
+    _active_turn_trip_id.reset(token)
+
+
+def get_active_turn_trip_id():
+    """Return the trip_id resolved during the current chat turn, if any."""
+    return _active_turn_trip_id.get()
+
 # db.select_collection('trips')
+
+
+def _parse_duration_days(raw_duration, default=3):
+    """Parse integer trip duration (1..21 days) from ints or strings like '7 days'."""
+    if isinstance(raw_duration, (int, float)) and not isinstance(raw_duration, bool):
+        val = int(round(raw_duration))
+    elif isinstance(raw_duration, str):
+        m = re.search(r"\d+", raw_duration)
+        val = int(m.group(0)) if m else default
+    else:
+        val = default
+    return max(1, min(val, 21))
+
+
+def _haversine_km(lat1, lng1, lat2, lng2):
+    """Great-circle distance between two lat/lng coordinates in kilometers."""
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def _short_area_label(place_dict, fallback):
+    """Extract a concise clean city/neighborhood label from a Google Places item."""
+    addr = (place_dict or {}).get("address") or ""
+    parts = [p.strip() for p in addr.split(",") if p.strip()]
+    raw = parts[-3] if len(parts) >= 3 else (parts[0] if len(parts) >= 2 else ((place_dict or {}).get("name") or fallback))
+    cleaned = re.sub(r"\s*\([^)]*\)", "", str(raw)).strip()
+    return cleaned or fallback
+
+
+def _resolve_anchor_point(location_name):
+    """Resolve an anchor lat/lng dictionary via Google Places Text Search."""
+    if not location_name:
+        return None
+    try:
+        hits = search_places(query=location_name, max_results=1)
+        if isinstance(hits, list) and hits:
+            loc = hits[0].get("location") or {}
+            if loc.get("latitude") is not None and loc.get("longitude") is not None:
+                return {
+                    "lat": float(loc["latitude"]),
+                    "lng": float(loc["longitude"]),
+                    "name": hits[0].get("name") or location_name,
+                    "source": "google_places",
+                }
+    except Exception:
+        pass
+    return None
+
+
+def _order_places_round_trip(places, anchor=None):
+    """
+    Order geolocated places using Nearest-Neighbor + 2-opt loop refinement so days
+    progress smoothly and circle back near the anchor/departure hub by trip end.
+    """
+    valid = []
+    for p in places or []:
+        loc = p.get("location") or {}
+        lat, lng = loc.get("latitude"), loc.get("longitude")
+        if lat is not None and lng is not None and p.get("name"):
+            valid.append({
+                **p,
+                "_lat": float(lat),
+                "_lng": float(lng),
+            })
+
+    if len(valid) <= 2:
+        return valid
+
+    if anchor and "lat" in anchor and "lng" in anchor:
+        start_lat, start_lng = float(anchor["lat"]), float(anchor["lng"])
+    else:
+        start_lat, start_lng = valid[0]["_lat"], valid[0]["_lng"]
+
+    # Nearest-neighbor sequence starting closest to anchor
+    remaining = list(valid)
+    ordered = []
+    cur_lat, cur_lng = start_lat, start_lng
+    while remaining:
+        best_idx = min(
+            range(len(remaining)),
+            key=lambda i: _haversine_km(cur_lat, cur_lng, remaining[i]["_lat"], remaining[i]["_lng"]),
+        )
+        nxt = remaining.pop(best_idx)
+        ordered.append(nxt)
+        cur_lat, cur_lng = nxt["_lat"], nxt["_lng"]
+
+    # Bounded 2-opt uncrossing over the closed loop [anchor -> ordered -> anchor]
+    n = len(ordered)
+    if n >= 4:
+        def _pt(idx):
+            return (start_lat, start_lng) if idx < 0 or idx >= n else (ordered[idx]["_lat"], ordered[idx]["_lng"])
+
+        improved = True
+        passes = 0
+        while improved and passes < 6:
+            improved = False
+            passes += 1
+            for i in range(n - 1):
+                for j in range(i + 1, n):
+                    a_lat, a_lng = _pt(i - 1)
+                    b_lat, b_lng = _pt(i)
+                    c_lat, c_lng = _pt(j)
+                    d_lat, d_lng = _pt(j + 1)
+                    before = _haversine_km(a_lat, a_lng, b_lat, b_lng) + _haversine_km(c_lat, c_lng, d_lat, d_lng)
+                    after = _haversine_km(a_lat, a_lng, c_lat, c_lng) + _haversine_km(b_lat, b_lng, d_lat, d_lng)
+                    if after + 0.05 < before:
+                        ordered[i : j + 1] = reversed(ordered[i : j + 1])
+                        improved = True
+
+    return ordered
+
+
+def _cluster_places_into_days(ordered_places, duration, destination, anchor=None):
+    """Partition loop-ordered places into `duration` contiguous daily clusters with travel distance."""
+    n = len(ordered_places)
+    clusters = []
+    cursor = 0
+    prev_lat = float(anchor["lat"]) if anchor and "lat" in anchor else None
+    prev_lng = float(anchor["lng"]) if anchor and "lng" in anchor else None
+
+    for day_idx in range(duration):
+        remaining_days = duration - day_idx
+        remaining_places = max(0, n - cursor)
+        take = math.ceil(remaining_places / remaining_days) if remaining_places > 0 else 0
+        day_places = ordered_places[cursor : cursor + take]
+        cursor += take
+
+        day_num = day_idx + 1
+        day_role = "arrival" if day_num == 1 else ("return" if day_num == duration and duration > 1 else "explore")
+
+        activities = []
+        travel_km = 0.0
+        for item in day_places:
+            lat, lng = item["_lat"], item["_lng"]
+            if prev_lat is not None and prev_lng is not None:
+                travel_km += _haversine_km(prev_lat, prev_lng, lat, lng)
+            prev_lat, prev_lng = lat, lng
+            activities.append({
+                "place": item["name"],
+                "time": "",
+                "type": "Sightseeing",
+                "reason": f"Top-rated highlight ({item.get('rating', 'popular')}★) along the {destination} loop." if item.get("rating") else f"Recommended stop in {destination}.",
+                "lat": round(lat, 6),
+                "lng": round(lng, 6),
+                "geocodeSource": "google_places",
+            })
+
+        if day_places:
+            c_lat = sum(p["_lat"] for p in day_places) / len(day_places)
+            c_lng = sum(p["_lng"] for p in day_places) / len(day_places)
+            hub_area = _short_area_label(day_places[0], destination)
+        elif anchor and "lat" in anchor and "lng" in anchor:
+            c_lat, c_lng = float(anchor["lat"]), float(anchor["lng"])
+            hub_area = destination
+        else:
+            c_lat, c_lng = None, None
+            hub_area = destination
+
+        # On final day, include distance returning to anchor/departure gateway
+        if day_num == duration and anchor and "lat" in anchor and prev_lat is not None:
+            travel_km += _haversine_km(prev_lat, prev_lng, float(anchor["lat"]), float(anchor["lng"]))
+
+        clusters.append({
+            "dayNumber": day_num,
+            "dayType": "Arrival & Orientation" if day_role == "arrival" else ("Return Loop & Departure" if day_role == "return" else f"{hub_area} Exploration"),
+            "dayRole": day_role,
+            "hubArea": hub_area,
+            "estimatedTravelKm": round(travel_km, 1),
+            "centroid": {"lat": c_lat, "lng": c_lng} if c_lat is not None else None,
+            "activities": activities,
+            "stops": [],
+        })
+
+    return clusters
+
+
+def _build_stay_hubs(day_clusters, destination, stay_shift_km=25.0):
+    """
+    Group consecutive days within `stay_shift_km` into Stay Hubs and attach real hotel picks
+    whenever the trip shifts to a distant zone or needs a base stay.
+    """
+    if len(day_clusters) <= 1:
+        return []
+
+    hubs = []
+    for day in day_clusters:
+        cent = day.get("centroid")
+        area = day.get("hubArea") or destination
+        day_num = day["dayNumber"]
+
+        if not hubs:
+            hubs.append({
+                "hubArea": area,
+                "dayNumbers": [day_num],
+                "distanceFromPreviousKm": 0.0,
+                "centroid": cent,
+            })
+            continue
+
+        prev_hub = hubs[-1]
+        prev_cent = prev_hub.get("centroid")
+        jump_km = 0.0
+        if cent and prev_cent and cent.get("lat") is not None and prev_cent.get("lat") is not None:
+            jump_km = _haversine_km(prev_cent["lat"], prev_cent["lng"], cent["lat"], cent["lng"])
+
+        if jump_km >= stay_shift_km:
+            hubs.append({
+                "hubArea": area,
+                "dayNumbers": [day_num],
+                "distanceFromPreviousKm": round(jump_km, 1),
+                "centroid": cent,
+            })
+        else:
+            prev_hub["dayNumbers"].append(day_num)
+
+    total_days = len(day_clusters)
+    recommended = []
+    for idx, hub in enumerate(hubs):
+        days_list = hub["dayNumbers"]
+        # Nights correspond to days covered before final departure day
+        nights_start = days_list[0]
+        nights_end = min(days_list[-1], total_days - 1) if days_list[-1] == total_days else days_list[-1]
+        if nights_end < nights_start and idx == len(hubs) - 1 and len(hubs) > 1:
+            # Final day transitioned back close to departure; attach return-area day/transit note
+            nights_label = f"Day {nights_start} Departure Zone"
+        elif nights_start == nights_end:
+            nights_label = f"Night {nights_start}"
+        else:
+            nights_label = f"Nights {nights_start}–{nights_end}"
+
+        if idx == 0:
+            reason = f"Primary base stay near {hub['hubArea']} covering Days {days_list[0]}–{days_list[-1]}."
+        else:
+            reason = (
+                f"Shifts ~{hub['distanceFromPreviousKm']} km from {hubs[idx - 1]['hubArea']} — "
+                f"stay near {hub['hubArea']} so you aren't forced to commute back late."
+            )
+
+        cent = hub.get("centroid") or {}
+        hotels_raw = []
+        try:
+            loc_bias = {"latitude": cent["lat"], "longitude": cent["lng"], "radius": 15000.0} if cent.get("lat") is not None else None
+            q = f"hotels resorts near {hub['hubArea']}" if destination.lower() in hub["hubArea"].lower() else f"hotels resorts near {hub['hubArea']}, {destination}"
+            hotels_raw = search_places(query=q, place_type="hotel", location=loc_bias, max_results=3)
+        except Exception:
+            hotels_raw = []
+
+        hotels = []
+        if isinstance(hotels_raw, list):
+            for h in hotels_raw[:3]:
+                hloc = h.get("location") or {}
+                hotels.append({
+                    "name": h.get("name"),
+                    "rating": h.get("rating"),
+                    "priceLevel": h.get("price_level"),
+                    "address": h.get("address"),
+                    "lat": round(float(hloc["latitude"]), 6) if hloc.get("latitude") is not None else None,
+                    "lng": round(float(hloc["longitude"]), 6) if hloc.get("longitude") is not None else None,
+                    "googleMapsUrl": h.get("google_maps_url"),
+                })
+
+        recommended.append({
+            "hubArea": hub["hubArea"],
+            "dayNumbers": days_list,
+            "nightsLabel": nights_label,
+            "distanceFromPreviousKm": hub["distanceFromPreviousKm"],
+            "reason": reason,
+            "centerLat": round(float(cent["lat"]), 6) if cent.get("lat") is not None else None,
+            "centerLng": round(float(cent["lng"]), 6) if cent.get("lng") is not None else None,
+            "hotels": hotels,
+        })
+
+    return recommended
+
+
+def _discover_zone_dining(stay_hubs, day_clusters, destination):
+    """Fetch flexible curated dining options per geographic hub/zone without forcing fixed day times."""
+    zones = []
+    if stay_hubs:
+        for hub in stay_hubs:
+            zones.append({
+                "area": hub["hubArea"],
+                "dayNumbers": hub["dayNumbers"],
+                "lat": hub.get("centerLat"),
+                "lng": hub.get("centerLng"),
+            })
+    else:
+        for d in day_clusters:
+            cent = d.get("centroid") or {}
+            zones.append({
+                "area": d.get("hubArea") or destination,
+                "dayNumbers": [d["dayNumber"]],
+                "lat": cent.get("lat"),
+                "lng": cent.get("lng"),
+            })
+
+    # Deduplicate nearby zones (< 8 km apart) and merge their dayNumbers
+    merged_zones = []
+    for z in zones:
+        matched = None
+        for m in merged_zones:
+            if z.get("lat") is not None and m.get("lat") is not None:
+                if _haversine_km(z["lat"], z["lng"], m["lat"], m["lng"]) < 8.0:
+                    matched = m
+                    break
+            elif z["area"].lower() == m["area"].lower():
+                matched = m
+                break
+        if matched:
+            matched["dayNumbers"] = sorted(set(matched["dayNumbers"] + z["dayNumbers"]))
+        else:
+            merged_zones.append({**z, "dayNumbers": list(z["dayNumbers"])})
+
+    seen_names = set()
+    dining_options = []
+    for z in merged_zones[:5]:
+        loc_bias = {"latitude": z["lat"], "longitude": z["lng"], "radius": 8000.0} if z.get("lat") is not None else None
+        q = f"popular restaurants cafes local food near {z['area']}, {destination}" if destination.lower() not in z["area"].lower() else f"popular restaurants cafes local food in {z['area']}"
+        try:
+            places = search_places(query=q, place_type="restaurant", location=loc_bias, max_results=4)
+        except Exception:
+            places = []
+        if isinstance(places, list):
+            for p in places:
+                pname = p.get("name")
+                if not pname or pname.lower() in seen_names:
+                    continue
+                seen_names.add(pname.lower())
+                ploc = p.get("location") or {}
+                dining_options.append({
+                    "name": pname,
+                    "area": z["area"],
+                    "dayNumbers": z["dayNumbers"],
+                    "priceLevel": p.get("price_level"),
+                    "rating": p.get("rating"),
+                    "address": p.get("address"),
+                    "lat": round(float(ploc["latitude"]), 6) if ploc.get("latitude") is not None else None,
+                    "lng": round(float(ploc["longitude"]), 6) if ploc.get("longitude") is not None else None,
+                    "googleMapsUrl": p.get("google_maps_url"),
+                })
+
+    return dining_options
+
+
+def _build_route_overview(day_clusters, anchor, origin_label, destination):
+    """Build start-to-end return-loop summary so travelers see how they return safely."""
+    start_hub = origin_label or (anchor.get("name") if isinstance(anchor, dict) and anchor.get("name") else destination)
+    last_day = day_clusters[-1] if day_clusters else {}
+    last_acts = last_day.get("activities") or []
+    last_cent = last_day.get("centroid")
+    end_hub = last_day.get("hubArea") or destination
+
+    return_km = None
+    if last_acts and anchor and anchor.get("lat") is not None:
+        end_lat = last_acts[-1].get("lat")
+        end_lng = last_acts[-1].get("lng")
+        if end_lat is not None and end_lng is not None:
+            return_km = round(_haversine_km(end_lat, end_lng, float(anchor["lat"]), float(anchor["lng"])), 1)
+    elif last_cent and last_cent.get("lat") is not None and anchor and anchor.get("lat") is not None:
+        return_km = round(_haversine_km(last_cent["lat"], last_cent["lng"], float(anchor["lat"]), float(anchor["lng"])), 1)
+
+    if return_km is not None and return_km <= 12.0:
+        guidance = f"Loop route finishes near {start_hub} (~{return_km} km from start) for an easy, unhurried return."
+    elif return_km is not None:
+        guidance = f"Ends around {end_hub} (~{return_km} km from {start_hub}); keep final-day timing flexible for your return transfer."
+    else:
+        guidance = f"Structured progression starting and wrapping up conveniently around {start_hub}."
+
+    return {
+        "startHub": start_hub,
+        "endHub": end_hub,
+        "originCoords": anchor if isinstance(anchor, dict) and anchor.get("lat") is not None else None,
+        "returnDistanceKm": return_km,
+        "returnGuidance": guidance,
+    }
 
 
 def outer_trip(arguments):
@@ -31,62 +428,141 @@ def outer_trip(arguments):
         return generate_itinerary(trip_id, arguments)
 
     arguments['user_id'] = 'default'
+    arguments['duration'] = _parse_duration_days(arguments.get('duration'), default=3)
     arguments['status'] = 'planning'
     arguments['created_at'] = datetime.datetime.now()
     arguments['tripPlan'] = []
 
     result = db['trips'].insert_one(arguments)
     trip_id = str(result.inserted_id)
+    _active_turn_trip_id.set(trip_id)
 
     return generate_itinerary(trip_id, arguments)
 
 
 def generate_itinerary(trip_id, arguments):
     oid = ObjectId(trip_id) if isinstance(trip_id, str) and ObjectId.is_valid(trip_id) else trip_id
+    _active_turn_trip_id.set(str(trip_id))
 
     destination = arguments.get('destination')
-    duration = arguments.get('duration')
+    raw_duration = arguments.get('duration')
     budget = arguments.get('budget', 'No budget specified')
+    origin = arguments.get('origin')
 
-    # If retrying with trip_id only, populate missing fields from existing trip document
-    if not destination or not duration:
-        existing_doc = db['trips'].find_one({'_id': oid})
-        if existing_doc:
-            destination = destination or existing_doc.get('destination')
-            duration = duration or existing_doc.get('duration')
-            if budget == 'No budget specified':
-                budget = existing_doc.get('budget', 'No budget specified')
+    existing_doc = db['trips'].find_one({'_id': oid}) if (not destination or not raw_duration or not origin) else None
+    if existing_doc:
+        destination = destination or existing_doc.get('destination')
+        raw_duration = raw_duration or existing_doc.get('duration')
+        origin = origin or existing_doc.get('origin')
+        if budget == 'No budget specified':
+            budget = existing_doc.get('budget', 'No budget specified')
 
-    prompt = f"""you are a master trip planner having experiene in the travel industry of decades now you are given a task to plan a trip itinerary from the following things mentioned below
+    duration = _parse_duration_days(raw_duration, default=3)
 
-    {destination}: is the place/destionation this trip will be to
-    {duration}: will be how long this trip/itinerary would be 
-    {budget}:if you are provided with this then this is the limit the expense of this trip should be 
+    # Stage 1: Discover real candidate places + resolve origin/destination anchor
+    anchor = _resolve_anchor_point(origin) if origin else None
+    dest_coords = _resolve_anchor_point(destination) if destination else None
+    if anchor is None:
+        anchor = dest_coords
 
-    now using these elements the trip will be designed and the output will be while the output should only be in JSON :
-    tripPlan:{{[
-        day:[dayNumber,
-            dayType,
-            activities:[place, time, type ,reason ],
-            stops: [place, time, type ]
-    ]}}
+    candidate_limit = min(20, max(8, duration * 3))
+    raw_places = []
+    try:
+        raw_places = search_places(
+            query=f"top tourist attractions landmarks things to do in {destination}",
+            max_results=candidate_limit,
+        )
+    except Exception:
+        raw_places = []
 
-    in this 
-    day: the will contain data of each day
-    dayNumber: the number of the day 
-    dayType: the type/style of experience that this day would be around  
-    activities: would be a list of all the activites planned on this day which will include the place of activity, time of visit, type of experience , and the reason why this place is recommended
-    stops: are the places that are recomended during travel wether to just see or for meals 
-    """
+    if not isinstance(raw_places, list):
+        raw_places = []
+
+    # Stage 2: Order places as a smooth start-to-end return loop & partition across all `duration` days
+    ordered_places = _order_places_round_trip(raw_places, anchor=anchor)
+    day_clusters = _cluster_places_into_days(ordered_places, duration, destination, anchor=anchor)
+
+    # Stage 3: Distance-triggered stay hubs (triggers new hub whenever jump >= 25 km)
+    recommended_stays = _build_stay_hubs(day_clusters, destination, stay_shift_km=25.0)
+
+    # Stage 4: Curated zone dining options (separate from strict day schedule)
+    dining_options = _discover_zone_dining(recommended_stays, day_clusters, destination)
+
+    # Stage 5: Start-to-end return overview
+    route_overview = _build_route_overview(day_clusters, anchor, origin, destination)
+
+    # Strip temporary centroid field before serialization / prompt building
+    skeleton_for_prompt = [
+        {
+            "dayNumber": d["dayNumber"],
+            "dayRole": d["dayRole"],
+            "hubArea": d["hubArea"],
+            "estimatedTravelKm": d["estimatedTravelKm"],
+            "activities": [{"place": a["place"], "type": a["type"]} for a in d["activities"]],
+        }
+        for d in day_clusters
+    ]
+
+    prompt = f"""You are a master travel planner designing a complete, realistic {duration}-day itinerary for {destination}.
+Origin / Return Anchor: {origin or destination}
+Target Budget: {budget}
+Return Loop Guidance: {route_overview.get('returnGuidance')}
+
+We have ALREADY clustered real attractions by geographic distance into EXACTLY {duration} days:
+{json.dumps(skeleton_for_prompt, indent=2)}
+
+Nearby Stay Hubs:
+{json.dumps([{'hubArea': h['hubArea'], 'nightsLabel': h['nightsLabel'], 'reason': h['reason']} for h in recommended_stays], indent=2)}
+
+RULES (FOLLOW STRICTLY):
+1. Return valid JSON ONLY with keys: "description", "tripPlan", "budgetBreakdown".
+2. "tripPlan" MUST contain ALL {duration} days (dayNumber 1 through {duration}) — NEVER stop at 3 days.
+3. Preserve each day's grouped attractions and keep exact English "place" names verbatim so map coordinates stay aligned; ONLY add concise sightseeing activities if a day's activities list is empty, keeping them near that day's hubArea.
+4. DO NOT put restaurants or meals inside "stops" unless strictly an en-route scenic viewpoint or transit transfer — dining recommendations are already presented separately so travelers can eat flexibly near each zone! Leave "stops": [].
+5. Use relaxed flexible time blocks (e.g. "Morning (9:30 AM - 12:30 PM)") instead of rigid minute schedules, especially on the final return day.
+6. Provide a realistic "budgetBreakdown" tailored to "{budget}" (or sensible mid-range local currency estimate if no budget given) with keys:
+   - "currency": e.g. "INR" or "USD"
+   - "totalEstimate": string total
+   - "summary": 1-sentence budget allocation summary
+   - "categories": list of 4-5 objects {{"category": str, "estimatedAmount": str, "percentage": number, "notes": str}} covering Accommodation, Local Transport, Food & Dining, Activities & Tickets, and Buffer/Misc.
+
+Expected JSON format:
+{{
+  "description": "2-sentence overview highlighting pace and easy return loop",
+  "tripPlan": [
+    {{
+      "dayNumber": 1,
+      "dayType": "Short evocative theme",
+      "activities": [{{"place": "Exact place name", "time": "Flexible window", "type": "Sightseeing/Heritage/Nature", "reason": "Why it fits this cluster"}}],
+      "stops": []
+    }}
+  ],
+  "budgetBreakdown": {{
+    "currency": "INR",
+    "totalEstimate": "...",
+    "summary": "...",
+    "categories": [...]
+  }}
+}}"""
+
+    # Preserve coord lookup by lowercase place name so coordinates survive LLM text refinement
+    coord_lookup = {}
+    for d in day_clusters:
+        for a in d["activities"]:
+            coord_lookup[a["place"].lower()] = {
+                "lat": a.get("lat"),
+                "lng": a.get("lng"),
+                "geocodeSource": a.get("geocodeSource"),
+            }
 
     last_error = None
+    parsed_response = None
     for attempt in range(2):
         try:
             response = openai_client.chat.completions.create(
                 model="gemini-3.5-flash-lite",
                 messages=[{"role": "user", "content": prompt}]
             )
-
             llm_output = json.loads(response.model_dump_json(indent=2))
             content = llm_output['choices'][0]['message']['content']
             raw_content = content.strip()
@@ -94,30 +570,99 @@ def generate_itinerary(trip_id, arguments):
                 raw_content = raw_content.split("\n", 1)[1] if "\n" in raw_content else raw_content[3:]
             if raw_content.endswith("```"):
                 raw_content = raw_content.rsplit("```", 1)[0]
-            trip_plan = json.loads(raw_content.strip())
-            plan_data = trip_plan.get('tripPlan', trip_plan) if isinstance(trip_plan, dict) else trip_plan
-
-            db['trips'].update_one(
-                {'_id': oid},
-                {'$set': {'tripPlan': plan_data, 'status': 'completed'}}
-            )
-            return f'Trip itinerary generated and saved successfully for trip ID: {trip_id}'
-
+            parsed_response = json.loads(raw_content.strip())
+            break
         except Exception as e:
             last_error = e
             if attempt == 0:
                 time.sleep(2)
 
-    return f"Failed to generate itinerary for trip ID: {trip_id}. Error: {str(last_error)}. You can retry by calling outer_trip with trip_id='{trip_id}'."
+    if parsed_response is None:
+        return f"Failed to generate itinerary for trip ID: {trip_id}. Error: {str(last_error)}. You can retry by calling outer_trip with trip_id='{trip_id}'."
+
+    raw_plan = parsed_response.get('tripPlan', parsed_response) if isinstance(parsed_response, dict) else parsed_response
+    if not isinstance(raw_plan, list):
+        raw_plan = []
+
+    llm_days_by_num = {}
+    for idx, d in enumerate(raw_plan):
+        if isinstance(d, dict):
+            dnum = _parse_duration_days(d.get('dayNumber', idx + 1), default=idx + 1)
+            llm_days_by_num[dnum] = d
+
+    # Reconcile with deterministic clusters to guarantee ALL `duration` days + preserved coordinates/distances
+    final_plan = []
+    for base_day in day_clusters:
+        dnum = base_day["dayNumber"]
+        llm_day = llm_days_by_num.get(dnum, {})
+        llm_acts = llm_day.get("activities") if isinstance(llm_day.get("activities"), list) and llm_day.get("activities") else base_day["activities"]
+
+        merged_acts = []
+        for act in llm_acts:
+            if not isinstance(act, dict) or not act.get("place"):
+                continue
+            pname = act["place"]
+            known = coord_lookup.get(pname.lower())
+            merged_acts.append({
+                "place": pname,
+                "time": act.get("time") or "",
+                "type": act.get("type") or "Sightseeing",
+                "reason": act.get("reason") or "",
+                **({"lat": known["lat"], "lng": known["lng"], "geocodeSource": known["geocodeSource"]} if known and known.get("lat") is not None else {}),
+            })
+
+        final_plan.append({
+            "dayNumber": dnum,
+            "dayType": llm_day.get("dayType") or base_day["dayType"],
+            "dayRole": base_day["dayRole"],
+            "hubArea": base_day["hubArea"],
+            "estimatedTravelKm": base_day["estimatedTravelKm"],
+            "activities": merged_acts if merged_acts else base_day["activities"],
+            "stops": [],
+        })
+
+    budget_breakdown = parsed_response.get("budgetBreakdown") if isinstance(parsed_response, dict) else None
+    description = parsed_response.get("description") if isinstance(parsed_response, dict) else None
+
+    update_fields = {
+        "duration": duration,
+        "tripPlan": final_plan,
+        "recommendedStays": recommended_stays,
+        "diningOptions": dining_options,
+        "routeOverview": route_overview,
+        "status": "completed",
+    }
+    if dest_coords:
+        update_fields["destinationCoords"] = dest_coords
+    if isinstance(budget_breakdown, dict):
+        update_fields["budgetBreakdown"] = budget_breakdown
+    if isinstance(description, str) and description.strip():
+        update_fields["description"] = description.strip()
+
+    db['trips'].update_one({'_id': oid}, {'$set': update_fields})
+    _active_turn_trip_id.set(str(trip_id))
+    return (
+        f"Trip itinerary generated and saved successfully for trip ID: {trip_id} "
+        f"({duration} days, {len(recommended_stays)} stay hubs, {len(dining_options)} zone dining picks, with budget breakdown)."
+    )
 
 def get_itinerary(arguments):
+    arguments = arguments or {}
+    trip_id_arg = arguments.get("trip_id")
     query = {}
-    for key, value in arguments.items():
-        if value is not None and value != "":
-            if isinstance(value, str):
-                query[key] = {"$regex": f"{value}", "$options": "i"}
-            else:
-                query[key] = value
+
+    if trip_id_arg:
+        tid_str = str(trip_id_arg).strip()
+        if not ObjectId.is_valid(tid_str):
+            return f"Invalid trip_id format: '{tid_str}'."
+        query["_id"] = ObjectId(tid_str)
+    else:
+        for key, value in arguments.items():
+            if value is not None and value != "":
+                if isinstance(value, str):
+                    query[key] = {"$regex": f"{value}", "$options": "i"}
+                else:
+                    query[key] = value
 
     print(f"[LOG-get_itinerary] Query: {query}")
     trips = list(db['trips'].find(query))
@@ -128,12 +673,15 @@ def get_itinerary(arguments):
     elif len(trips) == 1:
         trip = trips[0]
         trip_id_str = str(trip.get('_id'))
+        _active_turn_trip_id.set(trip_id_str)
         lines = [
             f"Trip ID: {trip_id_str}",
             f"Title: {trip.get('title', 'Trip to ' + str(trip.get('destination')))}",
             f"Destination: {trip.get('destination')}",
             f"Duration: {trip.get('duration')} days",
         ]
+        if trip.get('origin'):
+            lines.append(f"Origin / Departure Anchor: {trip.get('origin')}")
         if trip.get('budget'):
             lines.append(f"Budget: {trip.get('budget')}")
         if trip.get('start_date') and trip.get('end_date'):
@@ -141,13 +689,25 @@ def get_itinerary(arguments):
         if trip.get('description'):
             lines.append(f"Description: {trip.get('description')}")
 
+        route_overview = trip.get('routeOverview')
+        if isinstance(route_overview, dict) and route_overview.get('returnGuidance'):
+            lines.append(f"Route & Return Path: {route_overview.get('returnGuidance')}")
+
+        budget_bd = trip.get('budgetBreakdown')
+        if isinstance(budget_bd, dict):
+            lines.append(f"\nBudget Breakdown ({budget_bd.get('totalEstimate', 'Estimated')}):")
+            for cat in budget_bd.get('categories', []):
+                if isinstance(cat, dict):
+                    lines.append(f"- {cat.get('category')}: {cat.get('estimatedAmount')} ({cat.get('notes', '')})")
+
         trip_plan = trip.get('tripPlan', [])
         if trip_plan:
             lines.append("\nItinerary Plan:")
             for day in trip_plan:
                 day_num = day.get('dayNumber', '')
                 day_type = day.get('dayType', '')
-                lines.append(f"\nDay {day_num}: {day_type}")
+                dist_str = f" (~{day.get('estimatedTravelKm')} km)" if day.get('estimatedTravelKm') is not None else ""
+                lines.append(f"\nDay {day_num}: {day_type}{dist_str}")
 
                 activities = day.get('activities', [])
                 if activities:
@@ -180,6 +740,19 @@ def get_itinerary(arguments):
                             lines.append(f"- {stop}")
         else:
             lines.append("\nNo itinerary plan details found for this trip.")
+
+        stays = trip.get('recommendedStays') or []
+        if stays:
+            lines.append("\nRecommended Stay Hubs:")
+            for hub in stays:
+                hotel_names = ", ".join(h.get("name", "") for h in hub.get("hotels", []) if h.get("name"))
+                lines.append(f"- {hub.get('nightsLabel', '')} near {hub.get('hubArea')}: {hub.get('reason', '')} ({hotel_names})")
+
+        dining = trip.get('diningOptions') or []
+        if dining:
+            lines.append("\nFlexible Places to Eat (Near Route Zones):")
+            for d in dining[:10]:
+                lines.append(f"- {d.get('name')} ({d.get('area', '')}, Days {d.get('dayNumbers', [])})")
 
         return "\n".join(lines)
 
@@ -215,6 +788,8 @@ def update_itinerary(arguments=None, **kwargs):
         oid = ObjectId(trip_id)
     except Exception as e:
         return {"status": "error", "message": f"Invalid trip_id format: {trip_id}"}
+
+    _active_turn_trip_id.set(str(oid))
 
     if operation == "add":
         day_idx = int(day_number) - 1
@@ -513,6 +1088,10 @@ registry = {
                         "type": "string",
                         "description": "Name of the place/destination where the trip would lead to ",
                     },
+                    "origin": {
+                        "type": "string",
+                        "description": "Optional starting city or transit hub for planning a comfortable start-to-end return path",
+                    },
                     "budget": {
                         "type": "string",
                         "description": "budget of the trip in which we need to keep the trip",
@@ -528,10 +1107,14 @@ registry = {
             'type': "function",
             'function': {
                 'name': "get_itinerary",
-                'description': "Retrieve existing trip itineraries from MongoDB. Call with no arguments to list all trips, or filter by destination and optional title.",
+                'description': "Retrieve existing trip itineraries from MongoDB. Call with no arguments to list all trips, or filter by trip_id, destination, or title.",
                 'parameters': {
                     'type': 'object',
                     'properties': {
+                        "trip_id": {
+                            "type": "string",
+                            "description": "Optional exact 24-character MongoDB trip ID to retrieve a specific trip.",
+                        },
                         "destination": {
                             "type": "string",
                             "description": "Optional destination name to filter trips for. Omit to list all trips.",
@@ -837,7 +1420,7 @@ SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help
 
 ## Tools available
 
-**outer_trip** — Call this when the user wants to plan a new trip. Collects destination and duration (required), plus optional fields like budget and trip style. Creates the trip and generates the full itinerary in one call. Do not call this if a trip already exists for this conversation. If itinerary generation failed previously, pass the existing trip_id to outer_trip(trip_id=...) on retry to resume generation without creating a duplicate trip document.
+**outer_trip** — Call this when the user wants to plan a new trip. Collects destination and duration (required), plus optional origin (starting/return city), budget, dates, and title. Creates the trip and runs place-first spatial clustering to build a start-to-end return-friendly route covering all requested days, with budget breakdown, recommended stay hubs, and separate flexible dining options. Do not call this if a trip already exists for this conversation. If itinerary generation failed previously, pass the existing trip_id to outer_trip(trip_id=...) on retry to resume generation without creating a duplicate trip document.
 
 **get_itinerary** — Call this when the user asks to see their itinerary, or to list all existing trips, or before any call to update_itinerary. Call with no arguments (empty dict {}) to list all trips in the database. Returns the current state of the trip including the exact trip_id and exact activity names stored in the database.
 
@@ -875,11 +1458,11 @@ SYSTEM_PROMPT = """You are Traventure, an AI travel planning assistant. You help
 
 7. **Parallel multi-item updates:** When adding, modifying, or removing multiple activities across a trip, emit all `update_itinerary` tool calls in parallel in a single turn instead of one by one.
 
-8. **Targeted itinerary retrieval:** When the conversation context or messages indicate an active trip (e.g. via "[Active Trip Context: trip_id=...]" or clear destination name), retrieve that specific trip directly using `get_itinerary({'trip_id': ...})` or `get_itinerary({'destination': ...})`. Do NOT call `get_itinerary({})` when the relevant trip is already identified.
+8. **Targeted itinerary retrieval:** Whenever the user mentions an existing destination/trip or conversation context indicates an active trip (e.g. via "[Active Trip Context: trip_id=...]" or destination name), retrieve that specific trip immediately using `get_itinerary({'trip_id': ...})` or `get_itinerary({'destination': ...})` so the active workspace stays synced to the trip discussed. Do NOT call `get_itinerary({})` when the relevant trip is already identified.
 
 ## Behaviour
 - Be concise. Confirm actions after they complete, not before.
-- When an itinerary is created or updated, summarise what changed briefly.
+- When an itinerary is created, mention the day count, easy return-path hub, key stay hubs, flexible dining areas, and budget estimate.
 - When suggesting hotels, restaurants, or places, include key details like ratings and approximate locations.
 - If the user's request is ambiguous (e.g. "add something to day 2" with no specific activity), ask one clarifying question before calling any tool.
 - When advising on packing, clothing, or day-by-day outdoor activities, proactively consult get_weather to provide data-backed recommendations."""
