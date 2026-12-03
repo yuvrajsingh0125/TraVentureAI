@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { 
-  Layers, 
-  Maximize, 
-  AlertCircle 
+import {
+  Layers,
+  Maximize,
+  AlertCircle,
+  Utensils,
+  BedDouble,
 } from 'lucide-react';
-import type { TripDetail, GeocodeResult } from '../types';
+import type { TripDetail, GeocodeResult, GeocodeBatchResponse } from '../types';
 import { batchGeocode } from '../api';
 
 interface MapCanvasProps {
@@ -25,6 +27,13 @@ interface MappedPlace {
   lng: number;
   source: string;
 }
+
+// Persistent client-side cache & in-flight deduplication (survives Timeline <-> Map toggles & StrictMode double mounts)
+const _CLIENT_COORD_CACHE = new Map<
+  string,
+  { results: Record<string, GeocodeResult | null>; destinationCoords: GeocodeResult | null }
+>();
+const _INFLIGHT_BATCH = new Map<string, Promise<GeocodeBatchResponse>>();
 
 // Day color palette (consistent with TraVenture styling)
 const DAY_COLORS = [
@@ -50,6 +59,11 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function isDiningLikeStop(type?: string, place?: string): boolean {
+  const hay = `${type || ''} ${place || ''}`.toLowerCase();
+  return /meal|dining|lunch|dinner|breakfast|cafe|food|restaurant|dhaba|kulcha|tea|coffee|snack/.test(hay);
+}
+
 export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
@@ -57,54 +71,91 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
   const linesLayerRef = useRef<L.LayerGroup | null>(null);
 
   const [selectedDay, setSelectedDay] = useState<number | null>(null); // null = all days
+  const [showDiningLayer, setShowDiningLayer] = useState<boolean>(true);
+  const [showStaysLayer, setShowStaysLayer] = useState<boolean>(true);
   const [coordinatesMap, setCoordinatesMap] = useState<Record<string, GeocodeResult | null>>({});
-  const [destinationCoords, setDestinationCoords] = useState<GeocodeResult | null>(null);
-  const [isLoadingCoords, setIsLoadingCoords] = useState<boolean>(true);
+  const [destinationCoords, setDestinationCoords] = useState<GeocodeResult | null>(trip.destinationCoords || null);
+  const [isLoadingCoords, setIsLoadingCoords] = useState<boolean>(false);
   const [geocodeError, setGeocodeError] = useState<string | null>(null);
 
-  // Extract all unique places from trip plan
-  const allPlaces = useMemo(() => {
-    const list: string[] = [];
-    if (!trip.tripPlan) return list;
-    for (const day of trip.tripPlan) {
-      if (day.activities) {
-        for (const act of day.activities) {
-          if (act.place && !list.includes(act.place)) list.push(act.place);
-        }
+  // Extract inline coordinates already saved in MongoDB + identify only places that still need resolution
+  const { inlineCoords, missingPlaces } = useMemo(() => {
+    const inline: Record<string, GeocodeResult> = {};
+    const missing: string[] = [];
+
+    const recordPlace = (name?: string, lat?: number, lng?: number, source?: string) => {
+      if (!name) return;
+      if (typeof lat === 'number' && typeof lng === 'number') {
+        inline[name] = { lat, lng, name, source: source || 'stored' };
+      } else if (!inline[name] && !missing.includes(name)) {
+        missing.push(name);
       }
-      if (day.stops) {
-        for (const stop of day.stops) {
-          if (stop.place && !list.includes(stop.place)) list.push(stop.place);
-        }
+    };
+
+    if (trip.tripPlan) {
+      for (const day of trip.tripPlan) {
+        day.activities?.forEach((act) => recordPlace(act.place, act.lat, act.lng, act.geocodeSource));
+        day.stops?.forEach((stop) => recordPlace(stop.place, stop.lat, stop.lng, stop.geocodeSource));
       }
     }
-    return list;
+
+    return { inlineCoords: inline, missingPlaces: missing };
   }, [trip]);
 
-  // Geocode all places when trip or places change
+  // Load coordinates instantly from inline trip JSON / client cache, calling batchGeocode ONLY for missing places
   useEffect(() => {
     let isCancelled = false;
 
     setSelectedDay(null);
-    setCoordinatesMap({});
-    setDestinationCoords(null);
+    setGeocodeError(null);
 
-    async function loadCoordinates() {
-      if (allPlaces.length === 0) {
-        setIsLoadingCoords(false);
-        return;
-      }
-      setIsLoadingCoords(true);
-      setGeocodeError(null);
+    const cacheKey = `${trip._id}::${missingPlaces.join('|')}`;
+    const cached = _CLIENT_COORD_CACHE.get(cacheKey);
+
+    if (missingPlaces.length === 0) {
+      setCoordinatesMap(inlineCoords);
+      setDestinationCoords(trip.destinationCoords || null);
+      setIsLoadingCoords(false);
+      return;
+    }
+
+    if (cached) {
+      setCoordinatesMap({ ...inlineCoords, ...cached.results });
+      setDestinationCoords(trip.destinationCoords || cached.destinationCoords);
+      setIsLoadingCoords(false);
+      return;
+    }
+
+    // Populate any inline coords right away while only missing items resolve
+    setCoordinatesMap(inlineCoords);
+    setDestinationCoords(trip.destinationCoords || null);
+    setIsLoadingCoords(true);
+
+    async function loadMissingCoordinates() {
       try {
-        const resp = await batchGeocode(allPlaces, trip.destination);
+        let pending = _INFLIGHT_BATCH.get(cacheKey);
+        if (!pending) {
+          pending = batchGeocode(missingPlaces, trip.destination, trip._id);
+          _INFLIGHT_BATCH.set(cacheKey, pending);
+        }
+        const resp = await pending;
+        _INFLIGHT_BATCH.delete(cacheKey);
+
+        const resolvedResults = resp.results || {};
+        const resolvedDest = resp.destination_coords || trip.destinationCoords || null;
+        _CLIENT_COORD_CACHE.set(cacheKey, {
+          results: resolvedResults,
+          destinationCoords: resolvedDest,
+        });
+
         if (!isCancelled) {
-          setCoordinatesMap(resp.results || {});
-          if (resp.destination_coords) {
-            setDestinationCoords(resp.destination_coords);
+          setCoordinatesMap({ ...inlineCoords, ...resolvedResults });
+          if (resolvedDest) {
+            setDestinationCoords(resolvedDest);
           }
         }
       } catch (err: unknown) {
+        _INFLIGHT_BATCH.delete(cacheKey);
         if (!isCancelled) {
           const msg = err instanceof Error ? err.message : 'Failed to geocode places';
           setGeocodeError(msg);
@@ -116,12 +167,12 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
       }
     }
 
-    loadCoordinates();
+    void loadMissingCoordinates();
 
     return () => {
       isCancelled = true;
     };
-  }, [trip._id, allPlaces, trip.destination]);
+  }, [trip._id, trip.destination, trip.destinationCoords, inlineCoords, missingPlaces]);
 
   // Flatten places into structured mapped list with coordinates
   const mappedPlaces: MappedPlace[] = useMemo(() => {
@@ -232,7 +283,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
     };
   }, []);
 
-  // Render markers and polylines whenever filteredPlaces changes
+  // Render markers and polylines whenever filteredPlaces, layer toggles, or trip metadata changes
   useEffect(() => {
     const map = mapInstanceRef.current;
     const markersLayer = markersLayerRef.current;
@@ -243,7 +294,25 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
     markersLayer.clearLayers();
     linesLayer.clearLayers();
 
-    if (filteredPlaces.length === 0) {
+    const visibleDining = showDiningLayer
+      ? (trip.diningOptions || []).filter(
+          (d) =>
+            typeof d.lat === 'number' &&
+            typeof d.lng === 'number' &&
+            (selectedDay === null || !d.dayNumbers?.length || d.dayNumbers.includes(selectedDay))
+        )
+      : [];
+
+    const visibleStays = showStaysLayer
+      ? (trip.recommendedStays || []).filter(
+          (s) =>
+            typeof s.centerLat === 'number' &&
+            typeof s.centerLng === 'number' &&
+            (selectedDay === null || !s.dayNumbers?.length || s.dayNumbers.includes(selectedDay))
+        )
+      : [];
+
+    if (filteredPlaces.length === 0 && visibleDining.length === 0 && visibleStays.length === 0) {
       if (destinationCoords) {
         map.setView([destinationCoords.lat, destinationCoords.lng], 12);
       }
@@ -252,18 +321,39 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
 
     const bounds = L.latLngBounds([]);
 
-    // Group filtered places by day for connecting lines
+    // 1. Chronological route points ONLY (exclude dining-type items from numbered route polylines)
     const dayGroups: Record<number, MappedPlace[]> = {};
+    const orderedRouteDays: number[] = [];
 
     filteredPlaces.forEach((p) => {
-      if (!dayGroups[p.dayNumber]) dayGroups[p.dayNumber] = [];
-      dayGroups[p.dayNumber].push(p);
+      const diningStop = p.category === 'stop' && isDiningLikeStop(p.type, p.place);
+      if (!diningStop) {
+        if (!dayGroups[p.dayNumber]) {
+          dayGroups[p.dayNumber] = [];
+          orderedRouteDays.push(p.dayNumber);
+        }
+        dayGroups[p.dayNumber].push(p);
+      }
 
       const color = getDayColor(p.dayNumber);
-      const isActivity = p.category === 'activity';
-
-      // Custom DivIcon marker
-      const markerHtml = `
+      const markerHtml = diningStop
+        ? `
+        <div style="
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 28px;
+          height: 28px;
+          border-radius: 8px;
+          background: #0d9488;
+          color: #ffffff;
+          font-size: 13px;
+          box-shadow: 0 3px 6px rgba(13,148,136,0.35);
+          border: 2px solid #ccfbf1;
+          cursor: pointer;
+        ">🍽</div>
+      `
+        : `
         <div style="
           display: flex;
           align-items: center;
@@ -280,31 +370,34 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
           cursor: pointer;
           transition: transform 0.15s ease-in-out;
         " onmouseover="this.style.transform='scale(1.15)'" onmouseout="this.style.transform='scale(1)'">
-          ${isActivity ? `D${p.dayNumber}` : '☕'}
+          D${p.dayNumber}
         </div>
       `;
 
       const customIcon = L.divIcon({
         html: markerHtml,
         className: 'traventure-map-marker',
-        iconSize: [32, 32],
-        iconAnchor: [16, 16],
+        iconSize: diningStop ? [28, 28] : [32, 32],
+        iconAnchor: diningStop ? [14, 14] : [16, 16],
         popupAnchor: [0, -18],
       });
 
       const marker = L.marker([p.lat, p.lng], { icon: customIcon });
-
-      // Clean HTML popup
       const googleMapsQuery = encodeURIComponent(`${p.place}, ${trip.destination || ''}`);
       const safePlace = escapeHtml(p.place);
       const safeTime = p.time ? escapeHtml(p.time) : '';
       const safeType = p.type ? escapeHtml(p.type) : '';
       const safeReason = p.reason ? escapeHtml(p.reason) : '';
+      const badgeLabel = diningStop
+        ? 'Flexible Dining Stop • Anytime'
+        : `Day ${p.dayNumber} • Step ${p.stepIndex}`;
+      const badgeColor = diningStop ? '#0d9488' : color.hex;
+
       const popupContent = `
         <div style="font-family: inherit; font-size: 12px; max-width: 260px; padding: 2px 0;">
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;">
-            <span style="background: ${color.hex}; color: #fff; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px;">
-              Day ${p.dayNumber} • Step ${p.stepIndex}
+            <span style="background: ${badgeColor}; color: #fff; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px;">
+              ${badgeLabel}
             </span>
             ${safeTime ? `<span style="color: #78716c; font-size: 11px; font-weight: 600;">${safeTime}</span>` : ''}
           </div>
@@ -334,7 +427,107 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
       bounds.extend([p.lat, p.lng]);
     });
 
-    // Draw route connecting lines for each day
+    // 2. Render curated Dining Options completely separate from numbered schedule pins & polylines
+    visibleDining.forEach((d) => {
+      if (typeof d.lat !== 'number' || typeof d.lng !== 'number') return;
+      const diningHtml = `
+        <div style="
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 28px;
+          height: 28px;
+          border-radius: 8px;
+          background: #0d9488;
+          color: #ffffff;
+          font-size: 13px;
+          box-shadow: 0 3px 6px rgba(13,148,136,0.35);
+          border: 2px solid #ccfbf1;
+          cursor: pointer;
+        " title="Place to Eat">🍽</div>
+      `;
+      const icon = L.divIcon({
+        html: diningHtml,
+        className: 'traventure-dining-marker',
+        iconSize: [28, 28],
+        iconAnchor: [14, 14],
+        popupAnchor: [0, -16],
+      });
+      const marker = L.marker([d.lat, d.lng], { icon });
+      const mapsUrl =
+        d.googleMapsUrl ||
+        `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${d.name}, ${d.area || trip.destination || ''}`)}`;
+      const safeDays = d.dayNumbers?.length ? `Near Days ${d.dayNumbers.join(', ')}` : 'Flexible Anytime';
+      const popup = `
+        <div style="font-family: inherit; font-size: 12px; max-width: 250px; padding: 2px 0;">
+          <span style="background: #0d9488; color: #fff; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; display: inline-block; margin-bottom: 4px;">
+            Place to Eat • ${escapeHtml(safeDays)}
+          </span>
+          <h4 style="margin: 2px 0 3px 0; font-weight: 700; font-size: 13px; color: #1c1917;">${escapeHtml(d.name)}</h4>
+          ${d.area ? `<div style="font-size: 11px; color: #0f766e; font-weight: 600; margin-bottom: 4px;">Zone: ${escapeHtml(d.area)}</div>` : ''}
+          <div style="font-size: 11px; color: #57534e; margin-bottom: 6px;">
+            ${d.rating ? `⭐ ${d.rating}` : ''} ${d.priceLevel ? `• ${escapeHtml(d.priceLevel)}` : ''}
+          </div>
+          ${d.address ? `<div style="font-size: 10px; color: #78716c; margin-bottom: 6px;">${escapeHtml(d.address)}</div>` : ''}
+          <a href="${mapsUrl}" target="_blank" rel="noopener noreferrer" style="color: #0f766e; font-weight: 600; font-size: 11px; text-decoration: none;">
+            Open in Google Maps &rarr;
+          </a>
+        </div>
+      `;
+      marker.bindPopup(popup);
+      markersLayer.addLayer(marker);
+      bounds.extend([d.lat, d.lng]);
+    });
+
+    // 3. Render Stay Hubs (Indigo rounded pins)
+    visibleStays.forEach((hub) => {
+      if (typeof hub.centerLat !== 'number' || typeof hub.centerLng !== 'number') return;
+      const stayHtml = `
+        <div style="
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 30px;
+          height: 30px;
+          border-radius: 9px;
+          background: #3730a3;
+          color: #ffffff;
+          font-size: 13px;
+          box-shadow: 0 3px 8px rgba(55,48,163,0.35);
+          border: 2px solid #e0e7ff;
+          cursor: pointer;
+        " title="Recommended Stay Hub">🏨</div>
+      `;
+      const icon = L.divIcon({
+        html: stayHtml,
+        className: 'traventure-stay-marker',
+        iconSize: [30, 30],
+        iconAnchor: [15, 15],
+        popupAnchor: [0, -16],
+      });
+      const marker = L.marker([hub.centerLat, hub.centerLng], { icon });
+      const hotelItems = (hub.hotels || [])
+        .map(
+          (h) =>
+            `<li style="margin: 2px 0;"><strong>${escapeHtml(h.name)}</strong>${h.rating ? ` (${h.rating}★)` : ''}${h.priceLevel ? ` • ${escapeHtml(h.priceLevel)}` : ''}</li>`
+        )
+        .join('');
+      const popup = `
+        <div style="font-family: inherit; font-size: 12px; max-width: 265px; padding: 2px 0;">
+          <span style="background: #3730a3; color: #fff; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; display: inline-block; margin-bottom: 4px;">
+            Stay Hub • ${escapeHtml(hub.nightsLabel || 'Base Stay')}
+          </span>
+          <h4 style="margin: 2px 0 4px 0; font-weight: 700; font-size: 13px; color: #1c1917;">${escapeHtml(hub.hubArea)}</h4>
+          ${hub.reason ? `<p style="margin: 0 0 6px 0; font-size: 11px; color: #57534e; line-height: 1.35;">${escapeHtml(hub.reason)}</p>` : ''}
+          ${hotelItems ? `<ul style="margin: 0; padding-left: 14px; font-size: 11px; color: #312e81;">${hotelItems}</ul>` : ''}
+        </div>
+      `;
+      marker.bindPopup(popup);
+      markersLayer.addLayer(marker);
+      bounds.extend([hub.centerLat, hub.centerLng]);
+    });
+
+    // 4. Draw continuous route polylines across route activities
     Object.entries(dayGroups).forEach(([dayNumStr, places]) => {
       if (places.length < 2) return;
       const dayNum = parseInt(dayNumStr, 10);
@@ -344,17 +537,57 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
       const polyline = L.polyline(latLngs, {
         color: color.hex,
         weight: 3,
-        opacity: 0.75,
-        dashArray: '6, 8',
+        opacity: 0.8,
       });
       linesLayer.addLayer(polyline);
     });
+
+    // 5. Connect Start/Departure Gateway & Return Loop Leg (on All Days or final day)
+    const originCoords = trip.routeOverview?.originCoords;
+    if (originCoords && typeof originCoords.lat === 'number' && typeof originCoords.lng === 'number') {
+      const sortedDays = [...orderedRouteDays].sort((a, b) => a - b);
+      const lastDayNum = sortedDays[sortedDays.length - 1];
+      const lastDayPlaces = lastDayNum ? dayGroups[lastDayNum] : undefined;
+      const totalDaysCount = trip.tripPlan?.length || 0;
+
+      if (selectedDay === null || selectedDay === 1 || selectedDay === totalDaysCount) {
+        const startIcon = L.divIcon({
+          html: `<div style="display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:9999px;background:#1c1917;color:#fbbf24;font-size:13px;border:2px solid #ffffff;box-shadow:0 3px 6px rgba(0,0,0,0.3);">⚑</div>`,
+          className: 'traventure-origin-marker',
+          iconSize: [28, 28],
+          iconAnchor: [14, 14],
+        });
+        const startMarker = L.marker([originCoords.lat, originCoords.lng], { icon: startIcon });
+        startMarker.bindPopup(
+          `<div style="font-size:12px;"><strong>Start / Return Gateway:</strong><br/>${escapeHtml(trip.routeOverview?.startHub || originCoords.name || trip.destination || 'Origin')}</div>`
+        );
+        markersLayer.addLayer(startMarker);
+        bounds.extend([originCoords.lat, originCoords.lng]);
+      }
+
+      if (lastDayPlaces && lastDayPlaces.length > 0 && (selectedDay === null || selectedDay === totalDaysCount)) {
+        const endPt = lastDayPlaces[lastDayPlaces.length - 1];
+        const returnLine = L.polyline(
+          [
+            [endPt.lat, endPt.lng],
+            [originCoords.lat, originCoords.lng],
+          ],
+          {
+            color: '#57534e',
+            weight: 2.5,
+            opacity: 0.7,
+            dashArray: '5, 7',
+          }
+        );
+        linesLayer.addLayer(returnLine);
+      }
+    }
 
     // Fit map bounds with comfortable padding
     if (bounds.isValid()) {
       map.fitBounds(bounds, { padding: [45, 45], maxZoom: 15 });
     }
-  }, [filteredPlaces, destinationCoords, trip.destination]);
+  }, [filteredPlaces, destinationCoords, trip, selectedDay, showDiningLayer, showStaysLayer]);
 
   // Recenter button action
   const handleRecenter = () => {
@@ -372,6 +605,8 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
   };
 
   const totalDays = trip.tripPlan?.length || 0;
+  const hasDiningLayer = (trip.diningOptions?.length || 0) > 0;
+  const hasStaysLayer = (trip.recommendedStays?.length || 0) > 0;
 
   return (
     <div className="flex flex-col h-full bg-white border border-stone-200/90 rounded-2xl shadow-xs overflow-hidden relative">
@@ -385,13 +620,13 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
             <h3 className="text-xs font-bold text-stone-900 tracking-tight flex items-center gap-1.5">
               <span>Interactive Route & Landmarks Map</span>
               <span className="text-[10px] font-semibold text-stone-400 bg-white px-2 py-0.5 rounded-full border border-stone-200">
-                {mappedPlaces.length} places
+                {mappedPlaces.length} route stops
               </span>
             </h3>
           </div>
         </div>
 
-        {/* Day Filter Pills */}
+        {/* Day Filter Pills + Layer Toggles */}
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
@@ -427,6 +662,38 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
               </button>
             );
           })}
+
+          {hasDiningLayer && (
+            <button
+              type="button"
+              onClick={() => setShowDiningLayer((prev) => !prev)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-all cursor-pointer border ${
+                showDiningLayer
+                  ? 'bg-teal-600 text-white border-teal-700 shadow-xs'
+                  : 'bg-white text-teal-800 border-teal-200 hover:bg-teal-50'
+              }`}
+              title="Toggle Flexible Places to Eat layer"
+            >
+              <Utensils className="w-3 h-3" />
+              <span>Eat ({trip.diningOptions?.length})</span>
+            </button>
+          )}
+
+          {hasStaysLayer && (
+            <button
+              type="button"
+              onClick={() => setShowStaysLayer((prev) => !prev)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-all cursor-pointer border ${
+                showStaysLayer
+                  ? 'bg-indigo-800 text-white border-indigo-900 shadow-xs'
+                  : 'bg-white text-indigo-800 border-indigo-200 hover:bg-indigo-50'
+              }`}
+              title="Toggle Recommended Stay Hubs layer"
+            >
+              <BedDouble className="w-3 h-3" />
+              <span>Stays ({trip.recommendedStays?.length})</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -466,15 +733,21 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
           </div>
           <div className="flex items-center gap-2 text-stone-600">
             <span className="w-3 h-3 rounded-full bg-amber-600 inline-block shrink-0" />
-            <span>Activities (D1=Day 1, D2=Day 2...)</span>
+            <span>Route Stops (D1, D2…)</span>
           </div>
           <div className="flex items-center gap-2 text-stone-600">
-            <span className="text-[10px]">☕</span>
-            <span>Meals, Dining & Transit Stops</span>
+            <span className="w-3.5 h-3.5 rounded bg-teal-600 text-white text-[9px] inline-flex items-center justify-center shrink-0">🍽</span>
+            <span>Places to Eat (Separate • Anytime)</span>
           </div>
+          {hasStaysLayer && (
+            <div className="flex items-center gap-2 text-stone-600">
+              <span className="w-3.5 h-3.5 rounded bg-indigo-800 text-white text-[9px] inline-flex items-center justify-center shrink-0">🏨</span>
+              <span>Recommended Stay Hubs</span>
+            </div>
+          )}
           <div className="flex items-center gap-2 text-stone-600">
             <span className="w-4 border-b-2 border-dashed border-stone-500 inline-block" />
-            <span>Chronological Travel Path</span>
+            <span>Return Leg to Gateway</span>
           </div>
         </div>
       </div>

@@ -25,7 +25,11 @@ import {
   Plus,
   ArrowUp,
   ArrowDown,
-  Check
+  Check,
+  BedDouble,
+  Route,
+  Star,
+  ExternalLink
 } from 'lucide-react';
 import type { Activity, DayPlan, Stop, TripDetail, TripSummary } from '../types';
 
@@ -39,7 +43,7 @@ interface ItineraryPanelProps {
   isLoadingDetail: boolean;
   isExpandedFull?: boolean;
   onToggleExpandFull?: () => void;
-  onSelectTrip: (id: string) => Promise<void>;
+  onSelectTrip: (id: string) => Promise<void> | void;
   onRefresh: () => Promise<void>;
   onDeleteTrip: (tripId: string) => Promise<void> | void;
   onUpdateTripPlan?: (tripId: string, tripPlan: DayPlan[]) => Promise<void>;
@@ -93,11 +97,47 @@ function generateMarkdownItinerary(trip: TripDetail): string {
     lines.push('');
   }
 
+  if (trip.routeOverview?.returnGuidance) {
+    lines.push('## Route & Return Path');
+    lines.push(
+      `**Start Hub:** ${trip.routeOverview.startHub || trip.destination || 'Origin'} -> **End Zone:** ${trip.routeOverview.endHub || trip.destination || 'Destination'}`
+    );
+    lines.push(trip.routeOverview.returnGuidance);
+    lines.push('');
+  }
+
+  if (trip.budgetBreakdown?.categories && trip.budgetBreakdown.categories.length > 0) {
+    lines.push(`## Budget Breakdown (${trip.budgetBreakdown.totalEstimate || trip.budget || 'Estimated'})`);
+    if (trip.budgetBreakdown.summary) {
+      lines.push(trip.budgetBreakdown.summary);
+    }
+    trip.budgetBreakdown.categories.forEach((cat) => {
+      const pct = cat.percentage != null ? ` (${cat.percentage}%)` : '';
+      const notes = cat.notes ? ` — ${cat.notes}` : '';
+      lines.push(`- **${cat.category}**: ${cat.estimatedAmount}${pct}${notes}`);
+    });
+    lines.push('');
+  }
+
+  if (trip.recommendedStays && trip.recommendedStays.length > 0) {
+    lines.push('## Recommended Stay Hubs');
+    trip.recommendedStays.forEach((hub) => {
+      lines.push(`### ${hub.nightsLabel || 'Stay'} • ${hub.hubArea}`);
+      if (hub.reason) lines.push(`*${hub.reason}*`);
+      hub.hotels?.forEach((h) => {
+        const meta = [h.rating ? `${h.rating}★` : '', h.priceLevel || ''].filter(Boolean).join(' • ');
+        lines.push(`- **${h.name}**${meta ? ` (${meta})` : ''}`);
+      });
+      lines.push('');
+    });
+  }
+
   if (trip.tripPlan && trip.tripPlan.length > 0) {
     lines.push('## Detailed Day-by-Day Schedule');
     lines.push('');
     trip.tripPlan.forEach((day) => {
-      lines.push(`### Day ${day.dayNumber}: ${day.dayType || 'Exploration'}`);
+      const kmNote = day.estimatedTravelKm != null ? ` (~${day.estimatedTravelKm} km route)` : '';
+      lines.push(`### Day ${day.dayNumber}: ${day.dayType || 'Exploration'}${kmNote}`);
       lines.push('');
       if (day.activities && day.activities.length > 0) {
         lines.push('#### Key Activities & Highlights');
@@ -112,7 +152,7 @@ function generateMarkdownItinerary(trip: TripDetail): string {
         lines.push('');
       }
       if (day.stops && day.stops.length > 0) {
-        lines.push('#### Dining & Scenic Stops');
+        lines.push('#### Transit & Custom Stops');
         day.stops.forEach((stop) => {
           const timeStr = stop.time ? ` (${stop.time})` : '';
           const typeStr = stop.type ? ` [${stop.type}]` : '';
@@ -121,6 +161,17 @@ function generateMarkdownItinerary(trip: TripDetail): string {
         lines.push('');
       }
     });
+  }
+
+  if (trip.diningOptions && trip.diningOptions.length > 0) {
+    lines.push('## Flexible Places to Eat (Choose Anytime Near Your Route)');
+    lines.push('');
+    trip.diningOptions.forEach((d) => {
+      const daysTag = d.dayNumbers?.length ? `Near Days ${d.dayNumbers.join(', ')}` : d.area || '';
+      const meta = [d.rating ? `${d.rating}★` : '', d.priceLevel || ''].filter(Boolean).join(' • ');
+      lines.push(`- **${d.name}**${daysTag ? ` (${daysTag})` : ''}${meta ? ` — ${meta}` : ''}`);
+    });
+    lines.push('');
   }
 
   lines.push('---');
@@ -149,10 +200,13 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
   const [editingItem, setEditingItem] = useState<EditingItemState | null>(null);
   const [isSavingPlan, setIsSavingPlan] = useState<boolean>(false);
   const [planEditError, setPlanEditError] = useState<string | null>(null);
+  const [diningDayFilter, setDiningDayFilter] = useState<number | null>(null);
 
   useEffect(() => {
     setEditingItem(null);
     setPlanEditError(null);
+    setDiningDayFilter(null);
+    setViewMode('timeline');
   }, [activeTripId]);
 
   const applyPlanChange = async (nextPlan: DayPlan[]): Promise<boolean> => {
@@ -463,10 +517,17 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
             <div className="relative">
               <select
                 value={activeTripId || ''}
-                onChange={(e) => onSelectTrip(e.target.value)}
+                onChange={(e) => {
+                  if (e.target.value) onSelectTrip(e.target.value);
+                }}
                 disabled={isLoadingTrips || isLoadingDetail}
                 className="text-xs font-semibold bg-stone-50 border border-stone-300 rounded-lg pl-3 pr-8 py-1.5 text-stone-800 hover:border-stone-400 focus:outline-hidden focus:ring-1 focus:ring-stone-900 appearance-none cursor-pointer transition-colors"
               >
+                {!activeTripId && (
+                  <option value="" disabled>
+                    Preview saved trip...
+                  </option>
+                )}
                 {trips.map((t) => (
                   <option key={t._id} value={t._id}>
                     {t.title} ({t.duration}d)
@@ -555,9 +616,9 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
             <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200/70 flex items-center justify-center text-amber-700 mb-3.5 shadow-2xs">
               <Compass className="w-7 h-7" />
             </div>
-            <h3 className="text-base font-bold text-stone-900">No Itinerary Selected</h3>
+            <h3 className="text-base font-bold text-stone-900">No Trip Linked to This Chat Yet</h3>
             <p className="text-xs text-stone-500 max-w-sm mt-1 leading-relaxed">
-              Select an existing trip from the dropdown above, or use the chat to create an itinerary with live route and place discovery.
+              Ask Traventure Agent in chat to plan a new trip or open one of your saved itineraries—or preview any saved trip from the selector above.
             </p>
           </div>
         ) : viewMode === 'map' ? (
@@ -643,7 +704,176 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Start-to-End Return Route Banner */}
+              {activeTrip.routeOverview?.returnGuidance && (
+                <div className="mt-4 pt-3.5 border-t border-stone-100 flex items-start gap-2.5 text-xs">
+                  <div className="w-7 h-7 rounded-lg bg-stone-900 text-amber-400 flex items-center justify-center shrink-0">
+                    <Route className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 font-bold text-stone-800 text-[11px]">
+                      <span>Start: {activeTrip.routeOverview.startHub || activeTrip.destination}</span>
+                      <span className="text-stone-400">→</span>
+                      <span>Wrap-up: {activeTrip.routeOverview.endHub || activeTrip.destination}</span>
+                      {activeTrip.routeOverview.returnDistanceKm != null && (
+                        <span className="px-1.5 py-0.5 rounded bg-stone-100 border border-stone-200 text-stone-600 text-[10px] font-semibold">
+                          ~{activeTrip.routeOverview.returnDistanceKm} km to gateway
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-stone-500 mt-0.5 leading-relaxed">
+                      {activeTrip.routeOverview.returnGuidance}
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
+
+            {/* Budget Breakdown Card */}
+            {activeTrip.budgetBreakdown?.categories && activeTrip.budgetBreakdown.categories.length > 0 && (
+              <div className="bg-white border border-stone-200/90 rounded-2xl p-5 shadow-xs space-y-3.5 print-avoid-break">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200/70 flex items-center justify-center text-amber-700">
+                      <Wallet className="w-3.5 h-3.5" />
+                    </div>
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-stone-700">
+                        Budget Breakdown
+                      </h3>
+                      {activeTrip.budgetBreakdown.summary && (
+                        <p className="text-[11px] text-stone-500">{activeTrip.budgetBreakdown.summary}</p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold">
+                    Total Est: {activeTrip.budgetBreakdown.totalEstimate || activeTrip.budget || 'Flexible'}
+                  </div>
+                </div>
+
+                {/* Stacked Bar */}
+                <div className="h-2 w-full rounded-full overflow-hidden bg-stone-100 flex">
+                  {activeTrip.budgetBreakdown.categories.map((cat, idx) => {
+                    const barColors = ['bg-amber-500', 'bg-stone-700', 'bg-teal-500', 'bg-indigo-500', 'bg-stone-400'];
+                    const pct = Math.max(4, Number(cat.percentage || 20));
+                    return (
+                      <div
+                        key={cat.category}
+                        style={{ width: `${pct}%` }}
+                        className={`${barColors[idx % barColors.length]} h-full`}
+                        title={`${cat.category}: ${cat.estimatedAmount} (${pct}%)`}
+                      />
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {activeTrip.budgetBreakdown.categories.map((cat, idx) => {
+                    const dotColors = ['bg-amber-500', 'bg-stone-700', 'bg-teal-500', 'bg-indigo-500', 'bg-stone-400'];
+                    return (
+                      <div
+                        key={cat.category}
+                        className="p-2.5 rounded-xl bg-stone-50/80 border border-stone-200/70 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-stone-800 flex items-center gap-1.5">
+                            <span className={`w-2 h-2 rounded-full ${dotColors[idx % dotColors.length]}`} />
+                            {cat.category}
+                          </span>
+                          <span className="font-bold text-stone-900">{cat.estimatedAmount}</span>
+                        </div>
+                        {(cat.percentage != null || cat.notes) && (
+                          <p className="text-[10px] text-stone-500 mt-1 leading-snug">
+                            {cat.percentage != null ? `${cat.percentage}% • ` : ''}
+                            {cat.notes || ''}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Recommended Overnight Stay Hubs (Distance-Triggered) */}
+            {activeTrip.recommendedStays && activeTrip.recommendedStays.length > 0 && (
+              <div className="bg-white border border-stone-200/90 rounded-2xl p-5 shadow-xs space-y-3.5 print-avoid-break">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-lg bg-indigo-50 border border-indigo-200/70 flex items-center justify-center text-indigo-700">
+                      <BedDouble className="w-3.5 h-3.5" />
+                    </div>
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-stone-700">
+                        Recommended Stays ({activeTrip.recommendedStays.length} Base {activeTrip.recommendedStays.length === 1 ? 'Hub' : 'Hubs'})
+                      </h3>
+                      <p className="text-[11px] text-stone-500">
+                        Anchored near each travel cluster so you stay close instead of commuting back late
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  {activeTrip.recommendedStays.map((hub, hIdx) => (
+                    <div
+                      key={`${hub.hubArea}-${hIdx}`}
+                      className="p-3.5 rounded-xl bg-indigo-50/40 border border-indigo-200/70 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 rounded-md bg-indigo-800 text-white text-[10px] font-bold">
+                            {hub.nightsLabel || `Days ${hub.dayNumbers?.join(', ')}`}
+                          </span>
+                          <span className="text-xs font-bold text-stone-900">{hub.hubArea}</span>
+                        </div>
+                        {hub.distanceFromPreviousKm != null && hub.distanceFromPreviousKm >= 25 && (
+                          <span className="px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-indigo-800 text-[10px] font-semibold">
+                            +{hub.distanceFromPreviousKm} km hub shift
+                          </span>
+                        )}
+                      </div>
+                      {hub.reason && (
+                        <p className="text-[11px] text-stone-600 leading-relaxed">{hub.reason}</p>
+                      )}
+                      {hub.hotels && hub.hotels.length > 0 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                          {hub.hotels.map((hotel) => {
+                            const url =
+                              hotel.googleMapsUrl ||
+                              `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${hotel.name}, ${hub.hubArea}`)}`;
+                            return (
+                              <a
+                                key={hotel.name}
+                                href={url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-2.5 rounded-lg bg-white border border-indigo-100 hover:border-indigo-300 transition-colors flex flex-col justify-between gap-1 text-xs group"
+                              >
+                                <div className="font-semibold text-stone-900 group-hover:text-indigo-800 line-clamp-1 flex items-center justify-between gap-1">
+                                  <span className="truncate">{hotel.name}</span>
+                                  <ExternalLink className="w-3 h-3 shrink-0 opacity-50 group-hover:opacity-100" />
+                                </div>
+                                <div className="flex items-center gap-2 text-[10px] text-stone-500">
+                                  {hotel.rating && (
+                                    <span className="inline-flex items-center gap-0.5 text-amber-700 font-semibold">
+                                      <Star className="w-2.5 h-2.5 fill-amber-500 text-amber-500" />
+                                      {hotel.rating}
+                                    </span>
+                                  )}
+                                  {hotel.priceLevel && <span>{hotel.priceLevel}</span>}
+                                </div>
+                              </a>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Daily Schedule Timeline */}
             <div className="space-y-3.5">
@@ -722,11 +952,18 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                             D{day.dayNumber}
                           </span>
                           <div>
-                            <h4 className="text-xs font-bold text-stone-900">
-                              Day {day.dayNumber}: {day.dayType || 'Exploration'}
+                            <h4 className="text-xs font-bold text-stone-900 flex flex-wrap items-center gap-2">
+                              <span>Day {day.dayNumber}: {day.dayType || 'Exploration'}</span>
+                              {day.estimatedTravelKm != null && (
+                                <span className="px-2 py-0.5 rounded-full bg-stone-100 border border-stone-200 text-stone-600 font-semibold text-[10px]">
+                                  ~{day.estimatedTravelKm} km route
+                                </span>
+                              )}
                             </h4>
                             <span className="text-[11px] text-stone-500">
-                              {activities.length} highlights • {stops.length} dining/stops
+                              {activities.length} {activities.length === 1 ? 'stop' : 'stops'}
+                              {day.hubArea ? ` • ${day.hubArea} zone` : ''}
+                              {stops.length > 0 ? ` • ${stops.length} custom stops` : ''}
                             </span>
                           </div>
                         </div>
@@ -870,6 +1107,111 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                 })
               )}
             </div>
+
+            {/* Separate Flexible Places to Eat Around Your Route (Decoupled from Daily Schedule) */}
+            {activeTrip.diningOptions && activeTrip.diningOptions.length > 0 && (
+              <div className="bg-teal-50/50 border-2 border-teal-200/80 rounded-2xl p-5 shadow-xs space-y-3.5 print-avoid-break">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-teal-600 text-white flex items-center justify-center shadow-2xs">
+                      <Utensils className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-teal-950">
+                        Places to Eat Near Your Route (Flexible • Choose Anytime)
+                      </h3>
+                      <p className="text-[11px] text-teal-800/80">
+                        Grouped by zone so you don&apos;t travel across town just for meals
+                      </p>
+                    </div>
+                  </div>
+
+                  {activeTrip.tripPlan && activeTrip.tripPlan.length > 1 && (
+                    <div className="no-print flex items-center gap-1 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setDiningDayFilter(null)}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors ${
+                          diningDayFilter === null
+                            ? 'bg-teal-700 text-white border-teal-800'
+                            : 'bg-white text-teal-800 border-teal-200 hover:bg-teal-100'
+                        }`}
+                      >
+                        All Zones
+                      </button>
+                      {activeTrip.tripPlan.map((d) => (
+                        <button
+                          key={d.dayNumber}
+                          type="button"
+                          onClick={() => setDiningDayFilter(d.dayNumber)}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors ${
+                            diningDayFilter === d.dayNumber
+                              ? 'bg-teal-700 text-white border-teal-800'
+                              : 'bg-white text-teal-800 border-teal-200 hover:bg-teal-100'
+                          }`}
+                        >
+                          D{d.dayNumber}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {activeTrip.diningOptions
+                    .filter(
+                      (d) =>
+                        diningDayFilter === null ||
+                        !d.dayNumbers?.length ||
+                        d.dayNumbers.includes(diningDayFilter)
+                    )
+                    .map((d) => {
+                      const mapsUrl =
+                        d.googleMapsUrl ||
+                        `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${d.name}, ${d.area || activeTrip.destination || ''}`)}`;
+                      return (
+                        <a
+                          key={`${d.name}-${d.area || ''}`}
+                          href={mapsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-3 rounded-xl bg-white border border-teal-200/80 hover:border-teal-400 transition-colors flex flex-col justify-between gap-1.5 shadow-2xs group"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-bold text-xs text-stone-900 group-hover:text-teal-800">
+                              {d.name}
+                            </span>
+                            {d.dayNumbers && d.dayNumbers.length > 0 && (
+                              <span className="px-2 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-800 text-[10px] font-semibold shrink-0">
+                                Days {d.dayNumbers.join(', ')}
+                              </span>
+                            )}
+                          </div>
+                          {d.area && (
+                            <span className="text-[11px] font-medium text-teal-700">
+                              Zone: {d.area}
+                            </span>
+                          )}
+                          <div className="flex items-center justify-between gap-2 text-[10px] text-stone-500 pt-0.5">
+                            <div className="flex items-center gap-2">
+                              {d.rating && (
+                                <span className="inline-flex items-center gap-0.5 text-amber-700 font-semibold">
+                                  <Star className="w-2.5 h-2.5 fill-amber-500 text-amber-500" />
+                                  {d.rating}
+                                </span>
+                              )}
+                              {d.priceLevel && <span>{d.priceLevel}</span>}
+                            </div>
+                            <span className="text-teal-700 font-semibold inline-flex items-center gap-1">
+                              Maps <ExternalLink className="w-2.5 h-2.5" />
+                            </span>
+                          </div>
+                        </a>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

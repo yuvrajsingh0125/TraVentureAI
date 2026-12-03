@@ -125,24 +125,25 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Load specific trip detail
-  const selectTrip = useCallback(async (tripId: string) => {
+  // Load specific trip detail; linkToSession=true binds the trip to the active chat session
+  const selectTrip = useCallback(async (tripId: string, linkToSession: boolean = false) => {
     setActiveTripId(tripId);
     setIsLoadingDetail(true);
 
-    // Also link activeTripId to active session when changed
-    const currentSessionId = activeSessionIdRef.current;
-    const nowIso = new Date().toISOString();
-    setSessions((prev) =>
-      prev.map((s) => {
-        if (s.id === currentSessionId && s.activeTripId !== tripId) {
-          const updated = { ...s, activeTripId: tripId, updatedAt: nowIso };
-          persistSessionRemote(updated);
-          return updated;
-        }
-        return s;
-      })
-    );
+    if (linkToSession) {
+      const currentSessionId = activeSessionIdRef.current;
+      const nowIso = new Date().toISOString();
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id === currentSessionId && s.activeTripId !== tripId) {
+            const updated = { ...s, activeTripId: tripId, updatedAt: nowIso };
+            persistSessionRemote(updated);
+            return updated;
+          }
+          return s;
+        })
+      );
+    }
 
     try {
       const detail = await fetchTripDetail(tripId);
@@ -155,22 +156,15 @@ export const App: React.FC = () => {
   }, [persistSessionRemote]);
 
 
-  // Fetch all trips and optionally select initial/newest
-  const loadTrips = useCallback(async (preferredTripId?: string) => {
+  // Fetch all trips and sync only the explicitly linked/preferred trip (never picking an unrelated random trip)
+  const loadTrips = useCallback(async (preferredTripId?: string | null) => {
     setIsLoadingTrips(true);
     try {
       const list = await fetchTrips();
       setTrips(list);
 
-      if (list.length > 0) {
-        if (preferredTripId && list.some((t) => t._id === preferredTripId)) {
-          await selectTrip(preferredTripId);
-        } else if (activeTripId && list.some((t) => t._id === activeTripId)) {
-          await selectTrip(activeTripId);
-        } else {
-          const latest = list[list.length - 1];
-          await selectTrip(latest._id);
-        }
+      if (preferredTripId && list.some((t) => t._id === preferredTripId)) {
+        await selectTrip(preferredTripId, false);
       } else {
         setActiveTrip(null);
         setActiveTripId(null);
@@ -180,7 +174,7 @@ export const App: React.FC = () => {
     } finally {
       setIsLoadingTrips(false);
     }
-  }, [activeTripId, selectTrip]);
+  }, [selectTrip]);
 
   // Delete trip handler with adjacent reselection and session hygiene
   const handleDeleteTrip = useCallback(
@@ -305,17 +299,24 @@ export const App: React.FC = () => {
   // Session Handlers
   const handleNewSession = () => {
     const newSess = createInitialSession();
+    activeSessionIdRef.current = newSess.id;
     setSessions((prev) => [newSess, ...prev]);
     setActiveSessionId(newSess.id);
+    setActiveTripId(null);
+    setActiveTrip(null);
     setLayout('split');
     persistSessionRemote(newSess);
   };
 
   const handleSelectSession = (id: string) => {
+    activeSessionIdRef.current = id;
     setActiveSessionId(id);
     const target = sessions.find((s) => s.id === id);
     if (target?.activeTripId) {
-      selectTrip(target.activeTripId);
+      void selectTrip(target.activeTripId, false);
+    } else {
+      setActiveTripId(null);
+      setActiveTrip(null);
     }
   };
 
@@ -324,16 +325,23 @@ export const App: React.FC = () => {
     const remaining = sessions.filter((s) => s.id !== id);
     if (remaining.length === 0) {
       const fresh = createInitialSession();
+      activeSessionIdRef.current = fresh.id;
       setSessions([fresh]);
       setActiveSessionId(fresh.id);
+      setActiveTripId(null);
+      setActiveTrip(null);
       persistSessionRemote(fresh);
     } else {
       setSessions(remaining);
       if (activeSessionId === id) {
-        setActiveSessionId(remaining[0].id);
         const target = remaining[0];
+        activeSessionIdRef.current = target.id;
+        setActiveSessionId(target.id);
         if (target.activeTripId) {
-          selectTrip(target.activeTripId);
+          void selectTrip(target.activeTripId, false);
+        } else {
+          setActiveTripId(null);
+          setActiveTrip(null);
         }
       }
     }
@@ -373,7 +381,7 @@ export const App: React.FC = () => {
     persistSessionRemote(userUpdatedSession);
 
     setIsLoadingChat(true);
-    let resolvedTripId = activeTripId;
+    let resolvedTripId: string | null = activeSession.activeTripId ?? activeTripId;
 
     try {
       const previousTripCount = trips.length;
@@ -383,9 +391,20 @@ export const App: React.FC = () => {
         content: response.content,
       };
 
+      // Re-sync trips and resolve whichever trip the conversation actually created/retrieved/edited
+      const freshTrips = await fetchTrips();
+      setTrips(freshTrips);
+
+      if (response.active_trip_id && freshTrips.some((t) => t._id === response.active_trip_id)) {
+        resolvedTripId = response.active_trip_id;
+      } else if (freshTrips.length > previousTripCount) {
+        resolvedTripId = freshTrips[freshTrips.length - 1]._id;
+      }
+
       const finalMessages = [...nextMessages, assistantMessage];
       const assistantUpdatedSession: Session = {
         ...userUpdatedSession,
+        activeTripId: resolvedTripId ?? userUpdatedSession.activeTripId,
         messages: finalMessages,
         updatedAt: new Date().toISOString(),
       };
@@ -395,17 +414,8 @@ export const App: React.FC = () => {
       );
       persistSessionRemote(assistantUpdatedSession);
 
-      // Re-sync trips and canvas
-      const freshTrips = await fetchTrips();
-      setTrips(freshTrips);
-
-      if (freshTrips.length > previousTripCount) {
-        const newestTrip = freshTrips[freshTrips.length - 1];
-        resolvedTripId = newestTrip._id;
-        await selectTrip(newestTrip._id);
-      } else if (activeTripId) {
-        resolvedTripId = activeTripId;
-        await selectTrip(activeTripId);
+      if (resolvedTripId) {
+        await selectTrip(resolvedTripId, false);
       }
     } catch (err) {
       const errorMessage =
@@ -430,7 +440,7 @@ export const App: React.FC = () => {
       setIsLoadingChat(false);
       // Ensure canvas is re-synced with Atlas even if client experienced socket drops
       try {
-        await loadTrips(resolvedTripId || undefined);
+        await loadTrips(resolvedTripId);
       } catch (e) {
         console.warn('Post-turn canvas sync failed:', e);
       }
@@ -440,8 +450,16 @@ export const App: React.FC = () => {
 
   return (
     <div className="flex h-screen w-screen bg-stone-100 overflow-hidden text-stone-900 font-sans">
-      {/* 1. Collapsible Sessions Sidebar */}
+      {/* 1. Collapsible Trips & Conversations Sidebar */}
       <SessionsSidebar
+        trips={trips}
+        activeTripId={activeTripId}
+        onSelectTrip={(id) => {
+          if (layout === 'chat-only') {
+            setLayout('split');
+          }
+          void selectTrip(id, false);
+        }}
         sessions={sessions}
         activeSessionId={activeSessionId}
         isCollapsed={isSidebarCollapsed}
@@ -586,7 +604,7 @@ export const App: React.FC = () => {
                 onToggleExpandFull={() =>
                   setLayout((prev) => (prev === 'itinerary-only' ? 'split' : 'itinerary-only'))
                 }
-                onSelectTrip={selectTrip}
+                onSelectTrip={(id) => void selectTrip(id, false)}
                 onRefresh={() => loadTrips(activeTripId || undefined)}
                 onDeleteTrip={handleDeleteTrip}
                 onUpdateTripPlan={handleUpdateTripPlan}

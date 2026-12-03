@@ -160,11 +160,15 @@ export async function deleteSession(id: string): Promise<DeleteSessionResponse> 
   return res.json();
 }
 
-export async function batchGeocode(places: string[], destination?: string): Promise<GeocodeBatchResponse> {
+export async function batchGeocode(
+  places: string[],
+  destination?: string,
+  tripId?: string
+): Promise<GeocodeBatchResponse> {
   const res = await fetch(`${API_BASE}/api/geocode/batch`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ places, destination }),
+    body: JSON.stringify({ places, destination, ...(tripId ? { trip_id: tripId } : {}) }),
   });
   if (!res.ok) {
     throw new Error(`Failed to batch geocode (${res.status})`);
