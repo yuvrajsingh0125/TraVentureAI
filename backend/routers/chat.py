@@ -1,7 +1,12 @@
-from fastapi import APIRouter
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException
+from backend.auth import AuthContext, can_read_trip, get_current_user
 from backend.schemas import ChatRequest, ChatResponse
+from databases import itineraries_collection
 from ai_agent import (
     agentic_task,
+    set_active_auth_context,
+    reset_active_auth_context,
     set_active_user_location,
     reset_active_user_location,
     set_active_turn_trip_id,
@@ -13,11 +18,20 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 
 @router.post("", response_model=ChatResponse)
-def chat_endpoint(request: ChatRequest):
+def chat_endpoint(request: ChatRequest, auth: AuthContext = Depends(get_current_user)):
     """
     Synchronous chat endpoint executing the Traventure agent loop.
     FastAPI runs standard def handlers in its background threadpool.
     """
+    if request.trip_id:
+        if not ObjectId.is_valid(request.trip_id):
+            raise HTTPException(status_code=400, detail="Invalid trip_id format")
+        trip_doc = itineraries_collection.find_one({"_id": ObjectId(request.trip_id)})
+        if not trip_doc:
+            raise HTTPException(status_code=404, detail="Trip not found")
+        if not can_read_trip(trip_doc, auth):
+            raise HTTPException(status_code=403, detail="Permission denied")
+
     messages_payload = [m.model_dump(exclude_none=True) for m in request.messages]
 
     # Attach optional active trip and browser location cues to the latest user message
@@ -40,6 +54,7 @@ def chat_endpoint(request: ChatRequest):
                 break
 
     loc_dict = request.user_location.model_dump(exclude_none=True) if request.user_location else None
+    auth_token = set_active_auth_context(auth)
     loc_token = set_active_user_location(loc_dict)
     trip_token = set_active_turn_trip_id(None)
     resolved_trip_id = None
@@ -49,6 +64,7 @@ def chat_endpoint(request: ChatRequest):
     finally:
         reset_active_turn_trip_id(trip_token)
         reset_active_user_location(loc_token)
+        reset_active_auth_context(auth_token)
 
     return ChatResponse(
         role="assistant",

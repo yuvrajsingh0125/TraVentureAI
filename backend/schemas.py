@@ -40,6 +40,7 @@ class SessionModel(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     id: str = Field(..., description="Unique session ID string")
+    userId: Optional[str] = Field(None, description="Authenticated owner user ID")
     title: str = Field(default="New Trip Plan", description="Session title")
     messages: List[ChatMessage] = Field(default_factory=list, description="List of chat messages in this session")
     activeTripId: Optional[str] = Field(None, description="Optional active trip ID reference")

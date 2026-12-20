@@ -1,5 +1,13 @@
 from bson import ObjectId
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from backend.auth import (
+    AuthContext,
+    can_delete_trip,
+    can_read_trip,
+    can_write_trip,
+    get_current_user,
+    scoped_trip_filter,
+)
 from backend.canonical_mapper import serialize_canonical_trip, to_canonical_daily_plan_and_stops
 from backend.mongo_writes import canonical_update_one
 from backend.schemas import TripDeleteResponse, TripPlanUpdateRequest
@@ -21,36 +29,46 @@ def _serialize_trip(doc, include_plan=False):
 
 
 @router.get("")
-def list_trips():
+def list_trips(auth: AuthContext = Depends(get_current_user)):
     """
-    List all trips without the heavy dailyPlan/tripPlan arrays.
-    Used by frontend list / card views.
+    List visible trips for the authenticated user without the heavy dailyPlan/tripPlan arrays.
     """
-    cursor = itineraries_collection.find({}, {"dailyPlan": 0, "tripPlan": 0})
+    cursor = itineraries_collection.find(scoped_trip_filter(auth), {"dailyPlan": 0, "tripPlan": 0})
     return [_serialize_trip(doc, include_plan=False) for doc in cursor]
 
 
 @router.get("/{trip_id}")
-def get_trip_detail(trip_id: str):
+def get_trip_detail(trip_id: str, auth: AuthContext = Depends(get_current_user)):
     """
-    Get full trip details including complete day-by-day tripPlan.
+    Get full trip details including complete day-by-day dailyPlan.
     """
     oid = _validate_trip_oid(trip_id)
 
     doc = itineraries_collection.find_one({"_id": oid})
     if not doc:
         raise HTTPException(status_code=404, detail="Trip not found")
+    if not can_read_trip(doc, auth):
+        raise HTTPException(status_code=403, detail="Permission denied")
 
     return _serialize_trip(doc, include_plan=True)
 
 
 @router.patch("/{trip_id}/plan")
-def update_trip_plan(trip_id: str, payload: TripPlanUpdateRequest):
+def update_trip_plan(
+    trip_id: str,
+    payload: TripPlanUpdateRequest,
+    auth: AuthContext = Depends(get_current_user),
+):
     """
     Update the embedded day-by-day canonical dailyPlan (and stops) directly from the UI canvas
     (supporting inline add, edit, remove, and reorder).
     """
     oid = _validate_trip_oid(trip_id)
+    doc = itineraries_collection.find_one({"_id": oid})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    if not can_write_trip(doc, auth):
+        raise HTTPException(status_code=403, detail="Permission denied")
 
     raw_days = [day.model_dump(exclude_none=True) for day in (payload.dailyPlan or [])]
     canonical_daily, extracted_stops = to_canonical_daily_plan_and_stops(raw_days)
@@ -89,13 +107,17 @@ def update_trip_plan(trip_id: str, payload: TripPlanUpdateRequest):
 
 
 @router.delete("/{trip_id}", response_model=TripDeleteResponse)
-def delete_trip(trip_id: str):
+def delete_trip(trip_id: str, auth: AuthContext = Depends(get_current_user)):
     """
-    Delete a trip by its 24-character hexadecimal ObjectId.
-    Validates ObjectId format, removes trip document from MongoDB Atlas 'trips' collection,
-    and nullifies dangling references in sessions.
+    Delete a trip by its 24-character hexadecimal ObjectId after RBAC authorization,
+    and nullify dangling references in the caller's sessions.
     """
     oid = _validate_trip_oid(trip_id)
+    doc = itineraries_collection.find_one({"_id": oid})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    if not can_delete_trip(doc, auth):
+        raise HTTPException(status_code=403, detail="Permission denied")
 
     result = itineraries_collection.delete_one({"_id": oid})
     if result.deleted_count == 0:
@@ -103,7 +125,7 @@ def delete_trip(trip_id: str):
 
     try:
         sessions_collection.update_many(
-            {"activeTripId": trip_id},
+            {"activeTripId": trip_id, "userId": auth.user_id},
             {"$set": {"activeTripId": None}}
         )
     except Exception:

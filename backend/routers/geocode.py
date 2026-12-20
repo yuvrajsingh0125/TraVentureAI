@@ -7,7 +7,8 @@ import time
 from typing import Dict, List, Optional
 import requests
 from bson import ObjectId
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from backend.auth import AuthContext, can_write_trip, get_current_user
 from backend.mongo_writes import canonical_update_one
 from backend.schemas import GeocodeBatchRequest, GeocodeBatchResponse, GeocodeResult
 from databases import geocode_cache_collection, itineraries_collection
@@ -291,6 +292,7 @@ def _persist_trip_coordinates(
     trip_id: str,
     resolved_map: Dict[str, dict],
     dest_coords: Optional[dict],
+    auth: Optional[AuthContext] = None,
 ) -> None:
     """Persist resolved item & destination coordinates onto the canonical MongoDB trip document."""
     if not trip_id or not ObjectId.is_valid(trip_id):
@@ -300,6 +302,8 @@ def _persist_trip_coordinates(
         doc = itineraries_collection.find_one({"_id": oid})
         if not doc:
             return
+        if auth is not None and not can_write_trip(doc, auth):
+            raise HTTPException(status_code=403, detail="Permission denied")
 
         update_fields: Dict[str, object] = {}
 
@@ -365,6 +369,8 @@ def _persist_trip_coordinates(
 
         if update_fields:
             canonical_update_one(itineraries_collection, {"_id": oid}, set_fields=update_fields)
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.warning(f"Failed persisting trip coordinates for {trip_id}: {exc}")
 
@@ -372,7 +378,8 @@ def _persist_trip_coordinates(
 @router.get("", response_model=GeocodeResult)
 def geocode_single(
     place: str = Query(..., description="Place name to geocode"),
-    destination: Optional[str] = Query(None, description="Optional destination city context")
+    destination: Optional[str] = Query(None, description="Optional destination city context"),
+    auth: AuthContext = Depends(get_current_user),
 ):
     """Geocode a single place name with optional destination context."""
     dest_coords = resolve_destination_coordinates(destination) if destination else None
@@ -392,11 +399,16 @@ def geocode_single(
 
 
 @router.post("/batch", response_model=GeocodeBatchResponse)
-def geocode_batch(payload: GeocodeBatchRequest):
+def geocode_batch(payload: GeocodeBatchRequest, auth: AuthContext = Depends(get_current_user)):
     """
     Batch geocode multiple places within a destination concurrently.
     Persists newly resolved coordinates back to MongoDB when trip_id is supplied.
     """
+    if payload.trip_id and ObjectId.is_valid(payload.trip_id):
+        trip_doc = itineraries_collection.find_one({"_id": ObjectId(payload.trip_id)})
+        if trip_doc and not can_write_trip(trip_doc, auth):
+            raise HTTPException(status_code=403, detail="Permission denied")
+
     dest_coords: Optional[dict] = None
     if payload.destination:
         dest_coords = resolve_destination_coordinates(payload.destination)
@@ -442,7 +454,7 @@ def geocode_batch(payload: GeocodeBatchRequest):
             persist_map[place] = coords
 
     if payload.trip_id and persist_map:
-        _persist_trip_coordinates(payload.trip_id, persist_map, dest_coords)
+        _persist_trip_coordinates(payload.trip_id, persist_map, dest_coords, auth=auth)
 
     dest_result = GeocodeResult(**dest_coords) if dest_coords else None
     return GeocodeBatchResponse(results=results, destination_coords=dest_result)
