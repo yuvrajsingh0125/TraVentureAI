@@ -25,7 +25,7 @@ if root_dir not in sys.path:
     sys.path.insert(0, root_dir)
 
 from backend.main import app
-from databases import db
+from databases import itineraries_collection, sessions_collection
 
 
 def run_challenge_suite():
@@ -47,7 +47,7 @@ def run_challenge_suite():
             print(f"  ✗ {name}: {detail}")
 
     print("=== Step 0: Baseline Snapshot of Real User Trips ===")
-    initial_trips = list(db['trips'].find({}, {"_id": 1, "title": 1, "destination": 1}))
+    initial_trips = list(itineraries_collection.find({}, {"_id": 1, "title": 1, "destination": 1}))
     initial_trip_ids = {str(t["_id"]) for t in initial_trips}
     print(f"Found {len(initial_trips)} baseline trips in MongoDB Atlas: {initial_trip_ids}")
 
@@ -63,7 +63,7 @@ def run_challenge_suite():
             "created_at": datetime.now(timezone.utc),
             "tripPlan": []
         }
-        res = db['trips'].insert_one(doc)
+        res = itineraries_collection.insert_one(doc)
         return str(res.inserted_id)
 
     try:
@@ -172,7 +172,7 @@ def run_challenge_suite():
             f"status={res_upper_del.status_code}, body={res_upper_del.text}"
         )
         # Verify it's actually gone
-        check_upper_db = db['trips'].find_one({"_id": ObjectId(scratch_upper)})
+        check_upper_db = itineraries_collection.find_one({"_id": ObjectId(scratch_upper)})
         record_result(
             "Uppercase hex target confirmed removed from DB",
             check_upper_db is None,
@@ -190,7 +190,7 @@ def run_challenge_suite():
         ]
         for candidate in non_existent_candidates:
             # Ensure not in DB
-            db['trips'].delete_one({"_id": ObjectId(candidate)})
+            itineraries_collection.delete_one({"_id": ObjectId(candidate)})
             r_ne = client.delete(f"/api/trips/{candidate}")
             record_result(
                 f"Non-existent valid ObjectId ({candidate[:8]}...) returns 404",
@@ -240,7 +240,7 @@ def run_challenge_suite():
             f"unexpected statuses = {[s for s in status_counts if s not in (200, 404)]}"
         )
         # Verify document is gone
-        in_db = db['trips'].find_one({"_id": ObjectId(concurrent_target_id)})
+        in_db = itineraries_collection.find_one({"_id": ObjectId(concurrent_target_id)})
         record_result(
             "Race Condition target verified deleted from DB",
             in_db is None,
@@ -288,7 +288,7 @@ def run_challenge_suite():
             "createdAt": datetime.now(timezone.utc).isoformat(),
             "updatedAt": datetime.now(timezone.utc).isoformat()
         }
-        db['sessions'].insert_one(session_doc)
+        sessions_collection.insert_one(session_doc)
 
         # Delete the trip
         del_res = client.delete(f"/api/trips/{trip_for_session}")
@@ -299,7 +299,7 @@ def run_challenge_suite():
         )
 
         # Inspect session in DB
-        updated_session = db['sessions'].find_one({"id": session_id})
+        updated_session = sessions_collection.find_one({"id": session_id})
         record_result(
             "Session activeTripId was nullified upon trip deletion",
             updated_session is not None and updated_session.get("activeTripId") is None,
@@ -307,7 +307,7 @@ def run_challenge_suite():
         )
 
         # Clean up session fixture
-        db['sessions'].delete_one({"id": session_id})
+        sessions_collection.delete_one({"id": session_id})
 
     finally:
         # =========================================================================
@@ -315,11 +315,11 @@ def run_challenge_suite():
         # =========================================================================
         print("\n=== Step Final: Fixture Cleanup & Real User Data Verification ===")
         # 1. Clean up any residual challenge fixtures
-        del_cleanup = db['trips'].delete_many({"title": {"$regex": r"^__challenge_fixture_"}})
+        del_cleanup = itineraries_collection.delete_many({"title": {"$regex": r"^__challenge_fixture_"}})
         print(f"Cleaned up {del_cleanup.deleted_count} challenge test fixtures.")
 
         # 2. Check baseline trips
-        current_trips = list(db['trips'].find({}, {"_id": 1, "title": 1, "destination": 1}))
+        current_trips = list(itineraries_collection.find({}, {"_id": 1, "title": 1, "destination": 1}))
         current_trip_ids = {str(t["_id"]) for t in current_trips}
 
         baseline_intact = (current_trip_ids == initial_trip_ids)
@@ -330,7 +330,7 @@ def run_challenge_suite():
         )
 
         # Ensure no dangling challenge fixtures remain
-        remaining_fixtures = db['trips'].count_documents({"title": {"$regex": r"^__challenge_fixture_"}})
+        remaining_fixtures = itineraries_collection.count_documents({"title": {"$regex": r"^__challenge_fixture_"}})
         record_result(
             "Zero residual challenge fixtures remain in MongoDB Atlas",
             remaining_fixtures == 0,

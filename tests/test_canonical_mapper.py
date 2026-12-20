@@ -264,8 +264,7 @@ class TestAgentCanonicalMutations(unittest.TestCase):
                 inserted_docs.append(doc)
                 return MagicMock(inserted_id=fake_oid)
 
-        fake_db = {"trips": FakeTrips()}
-        with patch.object(ai_agent, "db", fake_db), patch.object(
+        with patch.object(ai_agent, "itineraries_collection", FakeTrips()), patch.object(
             ai_agent, "generate_itinerary", return_value="ok"
         ) as mock_gen:
             res = ai_agent.outer_trip({
@@ -325,7 +324,7 @@ class TestAgentCanonicalMutations(unittest.TestCase):
                     state[k] = state.get(k, 0) + v
                 return MagicMock(matched_count=1, modified_count=1)
 
-        with patch.object(ai_agent, "db", {"trips": FakeTrips()}):
+        with patch.object(ai_agent, "itineraries_collection", FakeTrips()):
             # Protected fields rejected
             for protected in ("createdBy", "bookings", "favorites", "reviews", "isActive", "status"):
                 err = ai_agent.update_itinerary({

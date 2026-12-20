@@ -11,6 +11,8 @@ import sys
 import unittest
 from unittest.mock import patch
 
+os.environ.setdefault("MONGO_DB_NAME", "traventure_test")
+
 # Ensure repository root is on sys.path
 cur = os.path.abspath(os.path.dirname(__file__))
 while cur and cur != os.path.dirname(cur):

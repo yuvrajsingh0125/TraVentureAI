@@ -201,8 +201,8 @@ def main():
             import os
             sys.path.insert(0, os.path.abspath("."))
             from bson import ObjectId
-            from databases import db
-            db['trips'].delete_one({"_id": ObjectId(created_trip_id)})
+            from databases import itineraries_collection
+            itineraries_collection.delete_one({"_id": ObjectId(created_trip_id)})
             print(f"\n[CLEANUP] Deleted temporary test trip {created_trip_id} from MongoDB Atlas.")
         except Exception as e:
             print(f"\n[CLEANUP WARNING] Failed to delete test trip {created_trip_id}: {e}")

@@ -4,7 +4,7 @@ Milestone 2: R2 Acceptance Criteria.
 
 Execution Runtime: Python 3.14 (in .linuxenv/bin/python)
 Framework: Python standard library unittest + fastapi.testclient.TestClient
-Database: MongoDB Atlas (traventureai.trips) with safe ephemeral test fixtures
+Database: MongoDB Atlas (itineraries collection, isolated via MONGO_DB_NAME=traventure_test) with safe ephemeral test fixtures
 """
 
 import os
@@ -13,6 +13,8 @@ import unittest
 import uuid
 from datetime import datetime, timezone
 from bson import ObjectId
+
+os.environ.setdefault("MONGO_DB_NAME", "traventure_test")
 
 # Ensure repository root is on sys.path robustly
 cur = os.path.abspath(os.path.dirname(__file__))
@@ -25,7 +27,7 @@ while cur and cur != os.path.dirname(cur):
 
 from fastapi.testclient import TestClient
 from backend.main import app
-from databases import db
+from databases import itineraries_collection
 
 
 class TestTripsAPIDelete(unittest.TestCase):
@@ -41,7 +43,7 @@ class TestTripsAPIDelete(unittest.TestCase):
         cls.client = TestClient(app)
         # Verify MongoDB connection is active
         try:
-            db['trips'].count_documents({})
+            itineraries_collection.count_documents({})
         except Exception as e:
             raise RuntimeError(f"Failed to connect to MongoDB Atlas for test suite: {e}")
 
@@ -49,7 +51,7 @@ class TestTripsAPIDelete(unittest.TestCase):
     def tearDownClass(cls):
         """Safety cleanup: delete any orphaned test trips created by this test runner."""
         try:
-            db['trips'].delete_many({"title": {"$regex": r"^__test_trip_delete_"}})
+            itineraries_collection.delete_many({"title": {"$regex": r"^__test_trip_delete_"}})
         except Exception as e:
             print(f"[Warning] Failed to clean up residual test trips in tearDownClass: {e}")
 
@@ -95,14 +97,14 @@ class TestTripsAPIDelete(unittest.TestCase):
             "updatedAt": datetime.now(timezone.utc),
             "__v": 0,
         }
-        res = db['trips'].insert_one(self.test_doc)
+        res = itineraries_collection.insert_one(self.test_doc)
         self.test_trip_id = str(res.inserted_id)
 
     def tearDown(self):
         """Ensure test trip is deleted from MongoDB Atlas even if test assertions fail."""
         try:
             if hasattr(self, 'test_trip_id') and ObjectId.is_valid(self.test_trip_id):
-                db['trips'].delete_one({"_id": ObjectId(self.test_trip_id)})
+                itineraries_collection.delete_one({"_id": ObjectId(self.test_trip_id)})
         except Exception as e:
             print(f"[Warning] Failed to clean up test trip {getattr(self, 'test_trip_id', None)}: {e}")
 
@@ -128,7 +130,7 @@ class TestTripsAPIDelete(unittest.TestCase):
         self.assertEqual(get_data.get("detail"), "Trip not found")
 
         # 3. Direct DB query must confirm deletion
-        doc = db['trips'].find_one({"_id": ObjectId(self.test_trip_id)})
+        doc = itineraries_collection.find_one({"_id": ObjectId(self.test_trip_id)})
         self.assertIsNone(doc, f"Trip document {self.test_trip_id} still exists in MongoDB Atlas")
 
     def test_delete_trip_not_found(self):
@@ -139,7 +141,7 @@ class TestTripsAPIDelete(unittest.TestCase):
         """
         # Ensure ObjectId does not exist in collection
         non_existent_id = "507f1f77bcf86cd799439011"
-        db['trips'].delete_one({"_id": ObjectId(non_existent_id)})
+        itineraries_collection.delete_one({"_id": ObjectId(non_existent_id)})
 
         response = self.client.delete(f"/api/trips/{non_existent_id}")
         self.assertEqual(response.status_code, 404)

@@ -17,6 +17,8 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
+os.environ.setdefault("MONGO_DB_NAME", "traventure_test")
+
 # Ensure project root is in sys.path
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
@@ -24,7 +26,7 @@ if PROJECT_ROOT not in sys.path:
 
 from fastapi.testclient import TestClient
 from backend.main import app
-from databases import db
+from databases import sessions_collection
 
 
 TEST_PREFIX = "__stress_test_session_"
@@ -33,7 +35,7 @@ TEST_PREFIX = "__stress_test_session_"
 def cleanup_test_sessions():
     """Purge all stress-test session records from MongoDB Atlas."""
     try:
-        db['sessions'].delete_many({"id": {"$regex": f"^{TEST_PREFIX}"}})
+        sessions_collection.delete_many({"id": {"$regex": f"^{TEST_PREFIX}"}})
     except Exception as e:
         print(f"[Warning] Failed to cleanup test sessions: {e}")
 
@@ -50,7 +52,7 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
     def tearDownClass(cls):
         cleanup_test_sessions()
         # Verify 100% clean
-        residual_count = db['sessions'].count_documents({"id": {"$regex": f"^{TEST_PREFIX}"}})
+        residual_count = sessions_collection.count_documents({"id": {"$regex": f"^{TEST_PREFIX}"}})
         if residual_count > 0:
             print(f"[ERROR] Residual test sessions found in MongoDB Atlas: {residual_count}")
 
@@ -59,7 +61,7 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
 
     def tearDown(self):
         try:
-            db['sessions'].delete_one({"id": self.session_id})
+            sessions_collection.delete_one({"id": self.session_id})
         except Exception:
             pass
 
@@ -126,7 +128,7 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
         self.assertNotIn("unauthorized_field", data)
 
         # Inspect MongoDB directly to verify DB document also does not store ignored fields
-        db_doc = db['sessions'].find_one({"id": self.session_id}, {"_id": 0})
+        db_doc = sessions_collection.find_one({"id": self.session_id}, {"_id": 0})
         self.assertIsNotNone(db_doc)
         self.assertNotIn("admin", db_doc)
         self.assertNotIn("secret_key", db_doc)
@@ -211,7 +213,7 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
             self.assertEqual(get_res.status_code, 200)
             self.assertEqual(get_res.json()["title"], unicode_title)
         finally:
-            db['sessions'].delete_one({"id": unicode_id})
+            sessions_collection.delete_one({"id": unicode_id})
 
     def test_empty_json_body(self):
         """Verify POST /api/sessions with empty body `{}` returns 422."""
@@ -281,7 +283,7 @@ class TestSessionNotFoundAndLifecycle(unittest.TestCase):
             self.assertEqual(del_3.json().get("detail"), "Session not found")
 
         finally:
-            db['sessions'].delete_one({"id": session_id})
+            sessions_collection.delete_one({"id": session_id})
 
 
 class TestSessionConcurrency(unittest.TestCase):
@@ -327,8 +329,8 @@ class TestSessionConcurrency(unittest.TestCase):
                 self.assertIn(sc, [200], f"Unexpected status code {sc} during concurrent initial upserts")
 
             # Verify exactly ONE document exists in Atlas
-            docs = list(db['sessions'].find({"id": shared_id}))
-            self.assertEqual(len(docs), 1, f"Expected 1 document, found {len(docs)} duplicates in db['sessions']")
+            docs = list(sessions_collection.find({"id": shared_id}))
+            self.assertEqual(len(docs), 1, f"Expected 1 document, found {len(docs)} duplicates in sessions_collection")
 
             # Verify GET returns 200
             get_res = self.client.get(f"/api/sessions/{shared_id}")
@@ -336,7 +338,7 @@ class TestSessionConcurrency(unittest.TestCase):
             self.assertEqual(get_res.json()["id"], shared_id)
 
         finally:
-            db['sessions'].delete_one({"id": shared_id})
+            sessions_collection.delete_one({"id": shared_id})
 
     def test_concurrent_rapid_updates_on_existing_session(self):
         """
@@ -379,7 +381,7 @@ class TestSessionConcurrency(unittest.TestCase):
                 self.assertEqual(res.status_code, 200, f"Update failed with status {res.status_code}: {res.text}")
 
             # Verify single document in DB
-            docs = list(db['sessions'].find({"id": shared_id}))
+            docs = list(sessions_collection.find({"id": shared_id}))
             self.assertEqual(len(docs), 1, f"Found {len(docs)} documents after 20 concurrent updates")
 
             # Verify GET retrieval
@@ -391,17 +393,17 @@ class TestSessionConcurrency(unittest.TestCase):
             self.assertEqual(len(doc_data["messages"]), 2)
 
         finally:
-            db['sessions'].delete_one({"id": shared_id})
+            sessions_collection.delete_one({"id": shared_id})
 
 
 class TestAtlasFixtureCleanup(unittest.TestCase):
-    """Verify that any scratch fixtures are 100% cleaned up in MongoDB Atlas (db['sessions'])."""
+    """Verify that any scratch fixtures are 100% cleaned up in MongoDB Atlas (sessions_collection)."""
 
     def test_zero_lingering_scratch_fixtures(self):
         """Confirm zero records starting with '__stress_test_session_' or '__test_session_' remain."""
         cleanup_test_sessions()
-        count_stress = db['sessions'].count_documents({"id": {"$regex": r"^__stress_test_session_"}})
-        count_test = db['sessions'].count_documents({"id": {"$regex": r"^__test_session_"}})
+        count_stress = sessions_collection.count_documents({"id": {"$regex": r"^__stress_test_session_"}})
+        count_test = sessions_collection.count_documents({"id": {"$regex": r"^__test_session_"}})
         self.assertEqual(count_stress, 0, f"Found lingering stress test sessions in Atlas: {count_stress}")
         self.assertEqual(count_test, 0, f"Found lingering unit test sessions in Atlas: {count_test}")
 

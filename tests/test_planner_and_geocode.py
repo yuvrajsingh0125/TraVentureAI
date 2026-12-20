@@ -16,6 +16,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+os.environ.setdefault("MONGO_DB_NAME", "traventure_test")
+
 cur = os.path.abspath(os.path.dirname(__file__))
 while cur and cur != os.path.dirname(cur):
     if os.path.exists(os.path.join(cur, "backend")):
@@ -29,7 +31,7 @@ from fastapi.testclient import TestClient
 
 from backend.main import app
 from backend.routers.geocode import _GEOCODE_CACHE, _NEGATIVE_CACHE
-from databases import db
+from databases import geocode_cache_collection, itineraries_collection
 from ai_agent import (
     _active_turn_trip_id,
     _build_route_overview,
@@ -132,7 +134,7 @@ class TestPlannerClusteringAndStays(unittest.TestCase):
             model_dump_json=lambda indent=2: json.dumps({"choices": [{"message": {"content": llm_json}}]})
         )
 
-        created = db["trips"].insert_one({
+        created = itineraries_collection.insert_one({
             "user_id": "test",
             "title": "5-Day Test Loop",
             "destination": "Jaipur",
@@ -171,13 +173,13 @@ class TestPlannerClusteringAndStays(unittest.TestCase):
             # Inline coordinates must be pre-saved on activities so Map loads instantly
             self.assertIsNotNone(body["dailyPlan"][0]["activities"][0].get("lat"))
         finally:
-            db["trips"].delete_one({"_id": created.inserted_id})
+            itineraries_collection.delete_one({"_id": created.inserted_id})
 
 
 class TestChatTripSyncAndGeocodePersistence(unittest.TestCase):
     def test_get_itinerary_by_trip_id_and_chat_response_returns_active_trip_id(self):
         self.assertIn("trip_id", registry["get_itinerary"]["schema"]["function"]["parameters"]["properties"])
-        created = db["trips"].insert_one({
+        created = itineraries_collection.insert_one({
             "user_id": "test",
             "title": "Targeted Lookup Trip",
             "destination": "Udaipur",
@@ -207,7 +209,7 @@ class TestChatTripSyncAndGeocodePersistence(unittest.TestCase):
             self.assertEqual(res.json()["active_trip_id"], tid)
             self.assertIsNone(_active_turn_trip_id.get())
         finally:
-            db["trips"].delete_one({"_id": created.inserted_id})
+            itineraries_collection.delete_one({"_id": created.inserted_id})
 
     @patch("backend.routers.geocode.GOOGLE_MAPS_API_KEY", "test-fake-key")
     @patch("backend.routers.geocode.search_places")
@@ -219,7 +221,7 @@ class TestChatTripSyncAndGeocodePersistence(unittest.TestCase):
             [_mock_place(test_place, 26.9855, 75.8513)] if "amber" in query.lower() else []
         )
 
-        created = db["trips"].insert_one({
+        created = itineraries_collection.insert_one({
             "user_id": "test",
             "title": "Geocode Writeback Trip",
             "destination": "Jaipur",
@@ -244,15 +246,15 @@ class TestChatTripSyncAndGeocodePersistence(unittest.TestCase):
             data = res.json()
             self.assertEqual(data["results"][test_place]["source"], "google_places")
 
-            updated = db["trips"].find_one({"_id": created.inserted_id})
+            updated = itineraries_collection.find_one({"_id": created.inserted_id})
             act = updated["dailyPlan"][0]["activities"][0]
             self.assertAlmostEqual(act["lat"], 26.9855, places=4)
             self.assertEqual(act["geocodeSource"], "google_places")
             self.assertEqual(updated["__v"], 1)
-            self.assertIsNotNone(db["geocode_cache"].find_one({"key": cache_key}))
+            self.assertIsNotNone(geocode_cache_collection.find_one({"key": cache_key}))
         finally:
-            db["trips"].delete_one({"_id": created.inserted_id})
-            db["geocode_cache"].delete_one({"key": cache_key})
+            itineraries_collection.delete_one({"_id": created.inserted_id})
+            geocode_cache_collection.delete_one({"key": cache_key})
 
 
 if __name__ == "__main__":

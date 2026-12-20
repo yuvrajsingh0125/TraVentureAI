@@ -4,7 +4,7 @@ Milestone 3: R3 Acceptance Criteria.
 
 Execution Runtime: Python 3.14 (in .linuxenv/bin/python)
 Framework: Python standard library unittest + fastapi.testclient.TestClient
-Database: MongoDB Atlas (traventureai.sessions) with safe ephemeral test fixtures
+Database: MongoDB Atlas (ai_sessions collection, isolated via MONGO_DB_NAME=traventure_test) with safe ephemeral test fixtures
 """
 
 import os
@@ -12,6 +12,8 @@ import sys
 import unittest
 import uuid
 from datetime import datetime, timezone
+
+os.environ.setdefault("MONGO_DB_NAME", "traventure_test")
 
 # Ensure repository root is on sys.path robustly
 cur = os.path.abspath(os.path.dirname(__file__))
@@ -24,7 +26,7 @@ while cur and cur != os.path.dirname(cur):
 
 from fastapi.testclient import TestClient
 from backend.main import app
-from databases import db
+from databases import sessions_collection
 
 
 class TestSessionsAPI(unittest.TestCase):
@@ -42,13 +44,13 @@ class TestSessionsAPI(unittest.TestCase):
         cls.client = TestClient(app)
         # Verify MongoDB connection is active
         try:
-            db['sessions'].count_documents({})
+            sessions_collection.count_documents({})
         except Exception as e:
             raise RuntimeError(f"Failed to connect to MongoDB Atlas for sessions test suite: {e}")
 
         # Clean up any leftover test sessions matching test pattern
         try:
-            db['sessions'].delete_many({"id": {"$regex": r"^__test_session_"}})
+            sessions_collection.delete_many({"id": {"$regex": r"^__test_session_"}})
         except Exception as e:
             print(f"[Warning] Failed to purge leftover test sessions in setUpClass: {e}")
 
@@ -56,7 +58,7 @@ class TestSessionsAPI(unittest.TestCase):
     def tearDownClass(cls):
         """Safety cleanup: delete any residual test sessions created by this test runner."""
         try:
-            db['sessions'].delete_many({"id": {"$regex": r"^__test_session_"}})
+            sessions_collection.delete_many({"id": {"$regex": r"^__test_session_"}})
         except Exception as e:
             print(f"[Warning] Failed to clean up residual test sessions in tearDownClass: {e}")
 
@@ -90,9 +92,9 @@ class TestSessionsAPI(unittest.TestCase):
         """Ensure test session is deleted from MongoDB Atlas even if test assertions fail."""
         try:
             if hasattr(self, 'test_session_id'):
-                db['sessions'].delete_one({"id": self.test_session_id})
+                sessions_collection.delete_one({"id": self.test_session_id})
             if hasattr(self, 'extra_session_id'):
-                db['sessions'].delete_one({"id": self.extra_session_id})
+                sessions_collection.delete_one({"id": self.extra_session_id})
         except Exception as e:
             print(f"[Warning] Failed to clean up test session in tearDown: {e}")
 
@@ -115,8 +117,8 @@ class TestSessionsAPI(unittest.TestCase):
         self.assertEqual(data.get("updatedAt"), self.test_updated_at)
 
         # Direct DB verification in MongoDB Atlas
-        doc = db['sessions'].find_one({"id": self.test_session_id}, {"_id": 0})
-        self.assertIsNotNone(doc, f"Session {self.test_session_id} not found in Atlas db['sessions']")
+        doc = sessions_collection.find_one({"id": self.test_session_id}, {"_id": 0})
+        self.assertIsNotNone(doc, f"Session {self.test_session_id} not found in Atlas sessions_collection")
         self.assertEqual(doc.get("title"), self.test_title)
         self.assertEqual(len(doc.get("messages", [])), 2)
         self.assertEqual(doc.get("activeTripId"), "6ac29496e138b34f828a1102")
@@ -151,7 +153,7 @@ class TestSessionsAPI(unittest.TestCase):
         self.assertEqual(updated_data.get("activeTripId"), "7bc39597f249c450939b2213")
 
         # 3. Direct DB verification: single document updated in place
-        docs = list(db['sessions'].find({"id": self.test_session_id}, {"_id": 0}))
+        docs = list(sessions_collection.find({"id": self.test_session_id}, {"_id": 0}))
         self.assertEqual(len(docs), 1, "Duplicate session documents created instead of upsert")
         self.assertEqual(docs[0].get("title"), updated_payload["title"])
         self.assertEqual(len(docs[0].get("messages", [])), 3)
@@ -228,7 +230,7 @@ class TestSessionsAPI(unittest.TestCase):
         self.assertEqual(get_res.json().get("detail"), "Session not found")
 
         # Direct DB query confirms deletion
-        doc = db['sessions'].find_one({"id": self.test_session_id})
+        doc = sessions_collection.find_one({"id": self.test_session_id})
         self.assertIsNone(doc, f"Session {self.test_session_id} still exists in MongoDB Atlas")
 
     def test_delete_session_not_found(self):
