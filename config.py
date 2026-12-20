@@ -45,3 +45,5 @@ elevenlabs_client = ElevenLabs(api_key=ELEVENLABS_API_KEY)
 
 maps_demo_key = os.getenv('MAPS_DEMO')
 OPENWEATHER_API_KEY = os.getenv('OPENWEATHER_API_KEY')
+JWT_SECRET = os.getenv('JWT_SECRET', '')
+INTERNAL_SERVICE_SECRET = os.getenv('INTERNAL_SERVICE_SECRET', '')
