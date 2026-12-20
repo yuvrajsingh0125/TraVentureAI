@@ -23,7 +23,12 @@ from bson import ObjectId
 from fastapi.testclient import TestClient
 import config
 from backend.main import app
-from providers.maps import fetch_place_details
+from providers.maps import (
+    compute_route,
+    decode_polyline,
+    fetch_place_details,
+    normalize_travel_mode,
+)
 from ai_agent import (
     registry,
     SYSTEM_PROMPT,
@@ -167,6 +172,162 @@ class TestCurrentLocationTool(unittest.TestCase):
         self.assertIn("[User Current Location: lat=26.912, lng=75.805]", observed["last_user_content"])
         # Confirm ContextVar was cleanly reset after request finished
         self.assertIsNone(_active_user_location.get())
+
+
+class TestPolylineAndProvidersRouter(unittest.TestCase):
+    """Verify polyline decoding, mode normalization, compute_route geometry, and /api/providers/*."""
+
+    def test_decode_polyline_google_reference_vector(self):
+        # Official Google Encoded Polyline test vector
+        encoded = "_p~iF~ps|U_ulLnnqC_mqNvxq`@"
+        coords = decode_polyline(encoded)
+        self.assertEqual(
+            coords,
+            [
+                [-120.2, 38.5],
+                [-120.95, 40.7],
+                [-126.453, 43.252],
+            ],
+        )
+        self.assertEqual(decode_polyline(""), [])
+
+    def test_normalize_travel_mode_aliases(self):
+        expected = {
+            "walk": "WALK",
+            "walking": "WALK",
+            "bicycle": "BICYCLE",
+            "cycling": "BICYCLE",
+            "bike": "BICYCLE",
+            "public_transport": "TRANSIT",
+            "train": "TRANSIT",
+            "transit": "TRANSIT",
+            "car": "DRIVE",
+            "driving": "DRIVE",
+            "mixed": "DRIVE",
+            "DRIVE": "DRIVE",
+            "unknown_mode": "DRIVE",
+        }
+        for raw, norm in expected.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize_travel_mode(raw), norm)
+
+    @patch("providers.maps.GOOGLE_MAPS_API_KEY", "test-fake-key")
+    @patch("providers.maps.requests.post")
+    def test_compute_route_decodes_polyline_into_geojson_linestring(self, mock_post):
+        mock_res = MagicMock()
+        mock_res.status_code = 200
+        mock_res.json.return_value = {
+            "routes": [
+                {
+                    "distanceMeters": 12450,
+                    "duration": "1500s",
+                    "description": "Amer Road",
+                    "warnings": [],
+                    "polyline": {"encodedPolyline": "_p~iF~ps|U_ulLnnqC_mqNvxq`@"},
+                }
+            ]
+        }
+        mock_post.return_value = mock_res
+
+        route = compute_route(
+            origin={"latitude": 26.9239, "longitude": 75.8267},
+            destination={"latitude": 26.9855, "longitude": 75.8513},
+            mode="walking",
+        )
+        self.assertEqual(route["mode"], "WALK")
+        self.assertEqual(route["distance_km"], 12.4)
+        self.assertEqual(route["distanceKm"], 12.4)
+        self.assertEqual(route["duration_minutes"], 25)
+        self.assertEqual(route["durationMin"], 25)
+        self.assertEqual(
+            route["geometry"],
+            {
+                "type": "LineString",
+                "coordinates": [[-120.2, 38.5], [-120.95, 40.7], [-126.453, 43.252]],
+            },
+        )
+        field_mask = mock_post.call_args.kwargs["headers"]["X-Goog-FieldMask"]
+        self.assertIn("routes.polyline.encodedPolyline", field_mask)
+
+    def test_providers_router_requires_auth_and_normalizes_requests(self):
+        client = TestClient(app)
+
+        # Unauthenticated calls must fail closed with 401
+        self.assertEqual(client.get("/api/providers/places?q=Jaipur").status_code, 401)
+        self.assertEqual(client.get("/api/providers/hotels?place=Jaipur").status_code, 401)
+        self.assertEqual(client.get("/api/providers/restaurants?place=Jaipur").status_code, 401)
+        self.assertEqual(client.get("/api/providers/weather?destination=Jaipur").status_code, 401)
+        self.assertEqual(
+            client.post("/api/providers/directions", json={"from": "A", "to": "B"}).status_code,
+            401,
+        )
+
+        headers = {
+            "X-Internal-Secret": "test-providers-secret",
+            "X-User-Id": str(ObjectId()),
+            "X-User-Role": "user",
+        }
+        with patch.object(config, "INTERNAL_SERVICE_SECRET", "test-providers-secret"):
+            with patch("backend.routers.providers.search_places", return_value=[{"name": "Hawa Mahal"}]) as mock_sp:
+                res_places = client.get("/api/providers/places?q=palace&lat=26.9&lng=75.8", headers=headers)
+                self.assertEqual(res_places.status_code, 200)
+                self.assertEqual(res_places.json(), {"results": [{"name": "Hawa Mahal"}]})
+                mock_sp.assert_called_once_with(
+                    query="palace",
+                    place_type=None,
+                    location={"latitude": 26.9, "longitude": 75.8},
+                    max_results=5,
+                )
+
+            with patch("backend.routers.providers.search_places", return_value=[{"name": "Rambagh"}]) as mock_h:
+                res_hotels = client.get("/api/providers/hotels?place=Jaipur", headers=headers)
+                self.assertEqual(res_hotels.status_code, 200)
+                mock_h.assert_called_once_with(query="hotels in Jaipur", place_type="hotel", max_results=5)
+
+            with patch("backend.routers.providers.search_places", return_value=[{"name": "LMB"}]) as mock_r:
+                res_rest = client.get("/api/providers/restaurants?place=Jaipur&cuisine=Rajasthani", headers=headers)
+                self.assertEqual(res_rest.status_code, 200)
+                mock_r.assert_called_once_with(
+                    query="Rajasthani restaurants in Jaipur",
+                    place_type="restaurant",
+                    max_results=5,
+                )
+
+            with patch(
+                "backend.routers.providers.get_weather_data",
+                return_value={"location": {"name": "Jaipur"}, "current": {"temperature_c": 29}, "daily": []},
+            ):
+                res_weather = client.get("/api/providers/weather?destination=Jaipur&days=3", headers=headers)
+                self.assertEqual(res_weather.status_code, 200)
+                self.assertEqual(res_weather.json()["current"]["temperature_c"], 29)
+
+            with patch(
+                "backend.routers.providers.compute_route",
+                return_value={
+                    "mode": "TRANSIT",
+                    "distance_km": 8.5,
+                    "duration_minutes": 20,
+                    "distanceKm": 8.5,
+                    "durationMin": 20,
+                    "geometry": {"type": "LineString", "coordinates": [[75.82, 26.92], [75.85, 26.98]]},
+                },
+            ) as mock_cr:
+                res_dir = client.post(
+                    "/api/providers/directions",
+                    json={
+                        "from": {"lat": 26.9239, "lng": 75.8267},
+                        "to": {"lat": 26.9855, "lng": 75.8513},
+                        "mode": "public_transport",
+                    },
+                    headers=headers,
+                )
+                self.assertEqual(res_dir.status_code, 200)
+                self.assertEqual(res_dir.json()["geometry"]["type"], "LineString")
+                mock_cr.assert_called_once_with(
+                    origin={"latitude": 26.9239, "longitude": 75.8267},
+                    destination={"latitude": 26.9855, "longitude": 75.8513},
+                    mode="TRANSIT",
+                )
 
 
 if __name__ == "__main__":
