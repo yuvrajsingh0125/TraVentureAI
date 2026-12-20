@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, model_validator
 from typing import List, Optional, Dict, Any
 
 
@@ -73,34 +73,69 @@ class GeocodeBatchResponse(BaseModel):
 
 class ActivityItem(BaseModel):
     model_config = ConfigDict(extra="allow")
-    place: str = Field(..., min_length=1, description="Place or attraction name")
+    activity: Optional[str] = None
+    place: Optional[str] = None
+    location: Optional[str] = None
     time: Optional[str] = None
+    category: Optional[str] = None
     type: Optional[str] = None
+    whyThisStop: Optional[str] = None
+    description: Optional[str] = None
     reason: Optional[str] = None
+    suggestedDuration: Optional[str] = None
     lat: Optional[float] = None
     lng: Optional[float] = None
     geocodeSource: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _validate_name(self):
+        resolved = (self.activity or self.place or self.location or "").strip()
+        if not resolved:
+            raise ValueError("Activity must provide non-empty 'activity', 'place', or 'location'")
+        return self
 
 
 class StopItem(BaseModel):
     model_config = ConfigDict(extra="allow")
-    place: str = Field(..., min_length=1, description="Stop or dining venue name")
+    name: Optional[str] = None
+    place: Optional[str] = None
+    notes: Optional[str] = None
+    reason: Optional[str] = None
+    order: Optional[int] = None
+    day: Optional[int] = None
     time: Optional[str] = None
     type: Optional[str] = None
     lat: Optional[float] = None
     lng: Optional[float] = None
     geocodeSource: Optional[str] = None
 
+    @model_validator(mode="after")
+    def _validate_name(self):
+        resolved = (self.name or self.place or "").strip()
+        if not resolved:
+            raise ValueError("Stop must provide non-empty 'name' or 'place'")
+        return self
+
 
 class DayPlanItem(BaseModel):
     model_config = ConfigDict(extra="allow")
-    dayNumber: int = Field(..., ge=1, description="1-based day number")
+    day: Optional[int] = Field(None, ge=1, description="1-based canonical day number")
+    dayNumber: Optional[int] = Field(None, ge=1, description="Legacy 1-based day number alias")
+    title: Optional[str] = None
     dayType: Optional[str] = None
     hubArea: Optional[str] = None
     estimatedTravelKm: Optional[float] = None
     dayRole: Optional[str] = None
     activities: List[ActivityItem] = Field(default_factory=list)
     stops: List[StopItem] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_day(self):
+        if self.day is None and self.dayNumber is None:
+            raise ValueError("DayPlanItem requires 'day' or 'dayNumber'")
+        if self.day is None:
+            self.day = self.dayNumber
+        return self
 
 
 class BudgetCategoryItem(BaseModel):
@@ -113,10 +148,23 @@ class BudgetCategoryItem(BaseModel):
 
 class BudgetBreakdown(BaseModel):
     model_config = ConfigDict(extra="allow")
+    transport: Optional[float] = Field(None, ge=0)
+    accommodation: Optional[float] = Field(None, ge=0)
+    food: Optional[float] = Field(None, ge=0)
+    activities: Optional[float] = Field(None, ge=0)
+    contingency: Optional[float] = Field(None, ge=0)
     currency: Optional[str] = None
     totalEstimate: Optional[str] = None
     summary: Optional[str] = None
     categories: List[BudgetCategoryItem] = Field(default_factory=list)
+
+
+class TripSummary(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    totalDistance: Optional[str] = None
+    travelTime: Optional[str] = None
+    mealsIncluded: List[str] = Field(default_factory=list)
+    highlights: List[str] = Field(default_factory=list)
 
 
 class DiningOptionItem(BaseModel):
@@ -166,7 +214,18 @@ class RouteOverview(BaseModel):
 
 
 class TripPlanUpdateRequest(BaseModel):
-    tripPlan: List[DayPlanItem] = Field(..., description="Updated full day-by-day tripPlan array")
+    dailyPlan: Optional[List[DayPlanItem]] = Field(None, description="Updated full day-by-day canonical dailyPlan array")
+    stops: Optional[List[StopItem]] = Field(None, description="Optional updated top-level canonical stops array")
+    tripPlan: Optional[List[DayPlanItem]] = Field(None, description="Legacy alias for dailyPlan")
+
+    @model_validator(mode="after")
+    def _resolve_plan_alias(self):
+        if self.dailyPlan is None:
+            if self.tripPlan is not None:
+                self.dailyPlan = self.tripPlan
+            else:
+                raise ValueError("Either 'dailyPlan' or 'tripPlan' is required")
+        return self
 
 
 

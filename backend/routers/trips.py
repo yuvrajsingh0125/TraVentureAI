@@ -1,6 +1,7 @@
-from datetime import datetime
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException
+from backend.canonical_mapper import serialize_canonical_trip, to_canonical_daily_plan_and_stops
+from backend.mongo_writes import canonical_update_one
 from backend.schemas import TripDeleteResponse, TripPlanUpdateRequest
 from databases import db
 
@@ -15,54 +16,17 @@ def _validate_trip_oid(trip_id: str) -> ObjectId:
 
 
 def _serialize_trip(doc, include_plan=False):
-    """Serialize a MongoDB trip document into a clean, JSON-compatible dictionary."""
-    if not doc:
-        return None
-
-    created_at = doc.get("created_at")
-    if isinstance(created_at, datetime):
-        created_at_str = created_at.isoformat()
-    elif created_at is not None:
-        created_at_str = str(created_at)
-    else:
-        created_at_str = None
-
-    serialized = {
-        "_id": str(doc.get("_id")),
-        "title": doc.get("title") or f"Trip to {doc.get('destination', 'Unknown')}",
-        "destination": doc.get("destination"),
-        "origin": doc.get("origin"),
-        "duration": doc.get("duration"),
-        "budget": doc.get("budget"),
-        "status": doc.get("status", "planning"),
-        "created_at": created_at_str,
-        "start_date": doc.get("start_date"),
-        "end_date": doc.get("end_date")
-    }
-
-    if include_plan:
-        serialized["tripPlan"] = doc.get("tripPlan", [])
-        for optional_key in (
-            "description",
-            "budgetBreakdown",
-            "diningOptions",
-            "recommendedStays",
-            "routeOverview",
-            "destinationCoords",
-        ):
-            if optional_key in doc and doc.get(optional_key) is not None:
-                serialized[optional_key] = doc.get(optional_key)
-
-    return serialized
+    """Serialize a MongoDB trip document into a canonical JSON-compatible dictionary."""
+    return serialize_canonical_trip(doc, include_plan=include_plan)
 
 
 @router.get("")
 def list_trips():
     """
-    List all trips without the heavy tripPlan array.
+    List all trips without the heavy dailyPlan/tripPlan arrays.
     Used by frontend list / card views.
     """
-    cursor = db['trips'].find({}, {"tripPlan": 0})
+    cursor = db['trips'].find({}, {"dailyPlan": 0, "tripPlan": 0})
     return [_serialize_trip(doc, include_plan=False) for doc in cursor]
 
 
@@ -83,16 +47,40 @@ def get_trip_detail(trip_id: str):
 @router.patch("/{trip_id}/plan")
 def update_trip_plan(trip_id: str, payload: TripPlanUpdateRequest):
     """
-    Update the embedded day-by-day tripPlan directly from the UI canvas
+    Update the embedded day-by-day canonical dailyPlan (and stops) directly from the UI canvas
     (supporting inline add, edit, remove, and reorder).
     """
     oid = _validate_trip_oid(trip_id)
 
-    serialized_plan = [day.model_dump(exclude_none=True) for day in payload.tripPlan]
-    result = db['trips'].update_one(
-        {"_id": oid},
-        {"$set": {"tripPlan": serialized_plan}}
-    )
+    raw_days = [day.model_dump(exclude_none=True) for day in (payload.dailyPlan or [])]
+    canonical_daily, extracted_stops = to_canonical_daily_plan_and_stops(raw_days)
+
+    set_fields = {
+        "dailyPlan": canonical_daily,
+        "duration": f"{len(canonical_daily)} Days",
+    }
+
+    if payload.stops is not None:
+        canonical_stops = []
+        for idx, stop in enumerate(payload.stops):
+            s_dict = stop.model_dump(exclude_none=True)
+            stop_name = (s_dict.get("name") or s_dict.get("place") or "").strip()
+            if not stop_name:
+                continue
+            entry = {
+                "name": stop_name,
+                "notes": s_dict.get("notes") if s_dict.get("notes") is not None else (s_dict.get("reason") or ""),
+                "order": s_dict.get("order") if s_dict.get("order") is not None else idx,
+            }
+            for opt_key in ("day", "time", "type", "lat", "lng", "geocodeSource"):
+                if s_dict.get(opt_key) is not None:
+                    entry[opt_key] = s_dict[opt_key]
+            canonical_stops.append(entry)
+        set_fields["stops"] = canonical_stops
+    elif extracted_stops:
+        set_fields["stops"] = extracted_stops
+
+    result = canonical_update_one(db['trips'], {"_id": oid}, set_fields=set_fields)
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Trip not found")
 

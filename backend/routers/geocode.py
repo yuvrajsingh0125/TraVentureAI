@@ -8,6 +8,7 @@ from typing import Dict, List, Optional
 import requests
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Query
+from backend.mongo_writes import canonical_update_one
 from backend.schemas import GeocodeBatchRequest, GeocodeBatchResponse, GeocodeResult
 from databases import db
 from providers.maps import GOOGLE_MAPS_API_KEY, search_places
@@ -291,7 +292,7 @@ def _persist_trip_coordinates(
     resolved_map: Dict[str, dict],
     dest_coords: Optional[dict],
 ) -> None:
-    """Persist resolved item & destination coordinates onto the MongoDB trip document."""
+    """Persist resolved item & destination coordinates onto the canonical MongoDB trip document."""
     if not trip_id or not ObjectId.is_valid(trip_id):
         return
     try:
@@ -300,26 +301,70 @@ def _persist_trip_coordinates(
         if not doc:
             return
 
-        trip_plan = doc.get("tripPlan") or []
-        changed = False
-        for day in trip_plan:
-            for item in (day.get("activities") or []) + (day.get("stops") or []):
-                place_name = item.get("place")
-                coords = resolved_map.get(place_name) if place_name else None
-                if coords and (item.get("lat") != coords["lat"] or item.get("lng") != coords["lng"]):
-                    item["lat"] = coords["lat"]
-                    item["lng"] = coords["lng"]
-                    item["geocodeSource"] = coords.get("source")
-                    changed = True
-
         update_fields: Dict[str, object] = {}
-        if changed:
-            update_fields["tripPlan"] = trip_plan
+
+        daily_plan = doc.get("dailyPlan")
+        if isinstance(daily_plan, list):
+            daily_changed = False
+            for day in daily_plan:
+                if not isinstance(day, dict):
+                    continue
+                for act in day.get("activities") or []:
+                    if not isinstance(act, dict):
+                        continue
+                    place_name = act.get("activity") or act.get("location") or act.get("place")
+                    coords = resolved_map.get(place_name) if place_name else None
+                    if not coords and act.get("location"):
+                        coords = resolved_map.get(act["location"])
+                    if coords and (act.get("lat") != coords["lat"] or act.get("lng") != coords["lng"]):
+                        act["lat"] = coords["lat"]
+                        act["lng"] = coords["lng"]
+                        act["geocodeSource"] = coords.get("source")
+                        daily_changed = True
+            if daily_changed:
+                update_fields["dailyPlan"] = daily_plan
+
+        stops = doc.get("stops")
+        if isinstance(stops, list):
+            stops_changed = False
+            for stop in stops:
+                if not isinstance(stop, dict):
+                    continue
+                stop_name = stop.get("name") or stop.get("place")
+                coords = resolved_map.get(stop_name) if stop_name else None
+                if coords and (stop.get("lat") != coords["lat"] or stop.get("lng") != coords["lng"]):
+                    stop["lat"] = coords["lat"]
+                    stop["lng"] = coords["lng"]
+                    stop["geocodeSource"] = coords.get("source")
+                    stops_changed = True
+            if stops_changed:
+                update_fields["stops"] = stops
+
+        # Legacy fallback for unmigrated tripPlan-only documents
+        if daily_plan is None and isinstance(doc.get("tripPlan"), list):
+            trip_plan = doc["tripPlan"]
+            legacy_changed = False
+            for day in trip_plan:
+                if not isinstance(day, dict):
+                    continue
+                for item in (day.get("activities") or []) + (day.get("stops") or []):
+                    if not isinstance(item, dict):
+                        continue
+                    place_name = item.get("place") or item.get("activity") or item.get("name")
+                    coords = resolved_map.get(place_name) if place_name else None
+                    if coords and (item.get("lat") != coords["lat"] or item.get("lng") != coords["lng"]):
+                        item["lat"] = coords["lat"]
+                        item["lng"] = coords["lng"]
+                        item["geocodeSource"] = coords.get("source")
+                        legacy_changed = True
+            if legacy_changed:
+                update_fields["tripPlan"] = trip_plan
+
         if dest_coords and doc.get("destinationCoords") != dest_coords:
             update_fields["destinationCoords"] = dest_coords
 
         if update_fields:
-            db["trips"].update_one({"_id": oid}, {"$set": update_fields})
+            canonical_update_one(db["trips"], {"_id": oid}, set_fields=update_fields)
     except Exception as exc:
         logger.warning(f"Failed persisting trip coordinates for {trip_id}: {exc}")
 
