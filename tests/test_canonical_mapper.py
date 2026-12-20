@@ -264,16 +264,20 @@ class TestAgentCanonicalMutations(unittest.TestCase):
                 inserted_docs.append(doc)
                 return MagicMock(inserted_id=fake_oid)
 
-        with patch.object(ai_agent, "itineraries_collection", FakeTrips()), patch.object(
-            ai_agent, "generate_itinerary", return_value="ok"
-        ) as mock_gen:
-            res = ai_agent.outer_trip({
-                "destination": "Kyoto",
-                "duration": 4,
-                "start_date": "2026-07-01",
-                "end_date": "2026-07-04",
-                "budget": "1500 USD",
-            })
+        token = ai_agent._active_turn_trip_id.set(None)
+        try:
+            with patch.object(ai_agent, "itineraries_collection", FakeTrips()), patch.object(
+                ai_agent, "generate_itinerary", return_value="ok"
+            ) as mock_gen:
+                res = ai_agent.outer_trip({
+                    "destination": "Kyoto",
+                    "duration": 4,
+                    "start_date": "2026-07-01",
+                    "end_date": "2026-07-04",
+                    "budget": "1500 USD",
+                })
+        finally:
+            ai_agent._active_turn_trip_id.reset(token)
 
         self.assertEqual(res, "ok")
         mock_gen.assert_called_once()
@@ -324,80 +328,84 @@ class TestAgentCanonicalMutations(unittest.TestCase):
                     state[k] = state.get(k, 0) + v
                 return MagicMock(matched_count=1, modified_count=1)
 
-        with patch.object(ai_agent, "itineraries_collection", FakeTrips()):
-            # Protected fields rejected
-            for protected in ("createdBy", "bookings", "favorites", "reviews", "isActive", "status"):
-                err = ai_agent.update_itinerary({
+        token = ai_agent._active_turn_trip_id.set(None)
+        try:
+            with patch.object(ai_agent, "itineraries_collection", FakeTrips()):
+                # Protected fields rejected
+                for protected in ("createdBy", "bookings", "favorites", "reviews", "isActive", "status"):
+                    err = ai_agent.update_itinerary({
+                        "trip_id": str(oid),
+                        "operation": "update_field",
+                        "field_name": protected,
+                        "field_value": "hacked",
+                    })
+                    self.assertEqual(err["status"], "error")
+
+                # Out-of-range day rejected without dot-path null padding
+                oob = ai_agent.update_itinerary({
                     "trip_id": str(oid),
-                    "operation": "update_field",
-                    "field_name": protected,
-                    "field_value": "hacked",
+                    "operation": "add",
+                    "day_number": 9,
+                    "array_target": "activities",
+                    "activity_data": {"place": "Ghost Place"},
                 })
-                self.assertEqual(err["status"], "error")
+                self.assertEqual(oob["status"], "error")
 
-            # Out-of-range day rejected without dot-path null padding
-            oob = ai_agent.update_itinerary({
-                "trip_id": str(oid),
-                "operation": "add",
-                "day_number": 9,
-                "array_target": "activities",
-                "activity_data": {"place": "Ghost Place"},
-            })
-            self.assertEqual(oob["status"], "error")
+                # Canonical activity add / modify / remove
+                add_act = ai_agent.update_itinerary({
+                    "trip_id": str(oid),
+                    "operation": "add",
+                    "day_number": 1,
+                    "array_target": "activities",
+                    "activity_data": {"place": "Hawa Mahal", "time": "09:00 AM", "type": "Heritage", "reason": "Must see"},
+                })
+                self.assertEqual(add_act["status"], "success")
+                act = state["dailyPlan"][0]["activities"][0]
+                self.assertEqual(act["activity"], "Hawa Mahal")
+                self.assertEqual(act["location"], "Hawa Mahal")
+                self.assertEqual(act["category"], "Heritage")
+                self.assertEqual(act["whyThisStop"], "Must see")
+                self.assertEqual(act["description"], "Must see")
 
-            # Canonical activity add / modify / remove
-            add_act = ai_agent.update_itinerary({
-                "trip_id": str(oid),
-                "operation": "add",
-                "day_number": 1,
-                "array_target": "activities",
-                "activity_data": {"place": "Hawa Mahal", "time": "09:00 AM", "type": "Heritage", "reason": "Must see"},
-            })
-            self.assertEqual(add_act["status"], "success")
-            act = state["dailyPlan"][0]["activities"][0]
-            self.assertEqual(act["activity"], "Hawa Mahal")
-            self.assertEqual(act["location"], "Hawa Mahal")
-            self.assertEqual(act["category"], "Heritage")
-            self.assertEqual(act["whyThisStop"], "Must see")
-            self.assertEqual(act["description"], "Must see")
+                # Top-level stops add + legacy stop modify + remove with monotonic order
+                add_stop = ai_agent.update_itinerary({
+                    "trip_id": str(oid),
+                    "operation": "add",
+                    "day_number": 2,
+                    "array_target": "stops",
+                    "activity_data": {"place": "Chai Point", "reason": "Tea break", "time": "04:00 PM"},
+                })
+                self.assertEqual(add_stop["status"], "success")
+                self.assertEqual(len(state["stops"]), 2)
+                self.assertEqual(state["stops"][1]["name"], "Chai Point")
+                self.assertEqual(state["stops"][1]["notes"], "Tea break")
+                self.assertEqual(state["stops"][1]["day"], 2)
+                self.assertEqual([s["order"] for s in state["stops"]], [0, 1])
 
-            # Top-level stops add + legacy stop modify + remove with monotonic order
-            add_stop = ai_agent.update_itinerary({
-                "trip_id": str(oid),
-                "operation": "add",
-                "day_number": 2,
-                "array_target": "stops",
-                "activity_data": {"place": "Chai Point", "reason": "Tea break", "time": "04:00 PM"},
-            })
-            self.assertEqual(add_stop["status"], "success")
-            self.assertEqual(len(state["stops"]), 2)
-            self.assertEqual(state["stops"][1]["name"], "Chai Point")
-            self.assertEqual(state["stops"][1]["notes"], "Tea break")
-            self.assertEqual(state["stops"][1]["day"], 2)
-            self.assertEqual([s["order"] for s in state["stops"]], [0, 1])
+                mod_legacy = ai_agent.update_itinerary({
+                    "trip_id": str(oid),
+                    "operation": "modify",
+                    "day_number": 1,
+                    "array_target": "stops",
+                    "place": "Legacy Stop",
+                    "activity_data": {"reason": "Updated note"},
+                })
+                self.assertEqual(mod_legacy["status"], "success")
+                self.assertEqual(state["stops"][0]["notes"], "Updated note")
 
-            mod_legacy = ai_agent.update_itinerary({
-                "trip_id": str(oid),
-                "operation": "modify",
-                "day_number": 1,
-                "array_target": "stops",
-                "place": "Legacy Stop",
-                "activity_data": {"reason": "Updated note"},
-            })
-            self.assertEqual(mod_legacy["status"], "success")
-            self.assertEqual(state["stops"][0]["notes"], "Updated note")
-
-            rem_legacy = ai_agent.update_itinerary({
-                "trip_id": str(oid),
-                "operation": "remove",
-                "day_number": 1,
-                "array_target": "stops",
-                "place": "Legacy Stop",
-            })
-            self.assertEqual(rem_legacy["status"], "success")
-            self.assertEqual(len(state["stops"]), 1)
-            self.assertEqual(state["stops"][0]["order"], 0)
-            self.assertGreaterEqual(state["__v"], 4)
+                rem_legacy = ai_agent.update_itinerary({
+                    "trip_id": str(oid),
+                    "operation": "remove",
+                    "day_number": 1,
+                    "array_target": "stops",
+                    "place": "Legacy Stop",
+                })
+                self.assertEqual(rem_legacy["status"], "success")
+                self.assertEqual(len(state["stops"]), 1)
+                self.assertEqual(state["stops"][0]["order"], 0)
+                self.assertGreaterEqual(state["__v"], 4)
+        finally:
+            ai_agent._active_turn_trip_id.reset(token)
 
 
 if __name__ == "__main__":

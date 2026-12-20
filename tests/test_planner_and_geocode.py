@@ -148,6 +148,7 @@ class TestPlannerClusteringAndStays(unittest.TestCase):
             "__v": 0,
         })
         tid = str(created.inserted_id)
+        token = _active_turn_trip_id.set(None)
         try:
             msg = generate_itinerary(tid, {"destination": "Jaipur", "duration": 5, "origin": "Jaipur Airport", "budget": "25000 INR"})
             self.assertIn("5 days", msg)
@@ -173,6 +174,7 @@ class TestPlannerClusteringAndStays(unittest.TestCase):
             # Inline coordinates must be pre-saved on activities so Map loads instantly
             self.assertIsNotNone(body["dailyPlan"][0]["activities"][0].get("lat"))
         finally:
+            _active_turn_trip_id.reset(token)
             itineraries_collection.delete_one({"_id": created.inserted_id})
 
 
