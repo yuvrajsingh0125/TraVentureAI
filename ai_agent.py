@@ -16,7 +16,7 @@ from backend.canonical_mapper import (
     to_canonical_trip_summary,
 )
 from backend.mongo_writes import canonical_update_one, prepare_canonical_insert
-from databases import db
+from databases import itineraries_collection
 from providers.maps import search_places, search_nearby, compute_route, fetch_place_details
 
 _active_user_location = contextvars.ContextVar("_active_user_location", default=None)
@@ -435,7 +435,7 @@ def outer_trip(arguments):
         # Retry case: reset generation status and retry itinerary generation directly
         if isinstance(trip_id, str) and ObjectId.is_valid(trip_id):
             canonical_update_one(
-                db['trips'],
+                itineraries_collection,
                 {'_id': ObjectId(trip_id)},
                 set_fields={'aiGenerationStatus': 'planning'},
             )
@@ -482,7 +482,7 @@ def outer_trip(arguments):
         doc['createdBy'] = arguments['createdBy']
 
     prepared_doc = prepare_canonical_insert(doc)
-    result = db['trips'].insert_one(prepared_doc)
+    result = itineraries_collection.insert_one(prepared_doc)
     trip_id = str(result.inserted_id)
     _active_turn_trip_id.set(trip_id)
 
@@ -498,7 +498,7 @@ def generate_itinerary(trip_id, arguments):
     budget = arguments.get('budget', 'No budget specified')
     origin = arguments.get('origin')
 
-    existing_doc = db['trips'].find_one({'_id': oid})
+    existing_doc = itineraries_collection.find_one({'_id': oid})
     if existing_doc:
         destination = destination or existing_doc.get('destination')
         raw_duration = raw_duration or existing_doc.get('duration')
@@ -628,7 +628,7 @@ Expected JSON format:
 
     if parsed_response is None:
         canonical_update_one(
-            db['trips'],
+            itineraries_collection,
             {'_id': oid},
             set_fields={'aiGenerationStatus': 'failed'},
         )
@@ -701,7 +701,7 @@ Expected JSON format:
     if isinstance(description, str) and description.strip():
         update_fields["description"] = description.strip()
 
-    canonical_update_one(db['trips'], {'_id': oid}, set_fields=update_fields)
+    canonical_update_one(itineraries_collection, {'_id': oid}, set_fields=update_fields)
     _active_turn_trip_id.set(str(trip_id))
     return (
         f"Trip itinerary generated and saved successfully for trip ID: {trip_id} "
@@ -727,7 +727,7 @@ def get_itinerary(arguments):
                     query[key] = value
 
     print(f"[LOG-get_itinerary] Query: {query}")
-    trips = list(db['trips'].find(query))
+    trips = list(itineraries_collection.find(query))
 
     if len(trips) == 0:
         return f"No trips found matching your request for {arguments.get('destination', 'the specified destination')}."
@@ -909,7 +909,7 @@ def _resequence_stops(stops):
 
 
 def update_itinerary(arguments=None, **kwargs):
-    trips = db['trips']
+    trips = itineraries_collection
 
     params = dict(arguments or {})
     params.update(kwargs)

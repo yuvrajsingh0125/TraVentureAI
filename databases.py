@@ -1,4 +1,4 @@
-from config import MONGODB_URI
+from config import EFFECTIVE_MONGO_URI, MONGO_DB_NAME
 from pymongo import MongoClient
 import json
 
@@ -10,17 +10,21 @@ try:
 except Exception:
     pass
 
-# Database References to perfrom direct CRUD operation
-mongo_client = MongoClient(MONGODB_URI)
-db = mongo_client['traventureai']
+# Database References to perform direct CRUD operations
+mongo_client = MongoClient(EFFECTIVE_MONGO_URI)
+db = mongo_client[MONGO_DB_NAME] if MONGO_DB_NAME else mongo_client.get_default_database(default='quotes_app')
+
+itineraries_collection = db['itineraries']
+sessions_collection = db['ai_sessions']
+geocode_cache_collection = db['geocode_cache']
 
 
 class DBHelper:
 
-    def __init__(self, db_name='traventureai'):
+    def __init__(self, db_name=None):
         
-        self.client = MongoClient(MONGODB_URI)
-        self.db = self.client[db_name]
+        self.client = MongoClient(EFFECTIVE_MONGO_URI)
+        self.db = self.client[db_name] if db_name else self.client.get_default_database(default='quotes_app')
         print('[DBHelper] Connection Created')
 
     def select_collection(self, collection_name='users'):

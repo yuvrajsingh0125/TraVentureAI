@@ -3,7 +3,7 @@ from fastapi import APIRouter, HTTPException
 from backend.canonical_mapper import serialize_canonical_trip, to_canonical_daily_plan_and_stops
 from backend.mongo_writes import canonical_update_one
 from backend.schemas import TripDeleteResponse, TripPlanUpdateRequest
-from databases import db
+from databases import itineraries_collection, sessions_collection
 
 router = APIRouter(prefix="/api/trips", tags=["trips"])
 
@@ -26,7 +26,7 @@ def list_trips():
     List all trips without the heavy dailyPlan/tripPlan arrays.
     Used by frontend list / card views.
     """
-    cursor = db['trips'].find({}, {"dailyPlan": 0, "tripPlan": 0})
+    cursor = itineraries_collection.find({}, {"dailyPlan": 0, "tripPlan": 0})
     return [_serialize_trip(doc, include_plan=False) for doc in cursor]
 
 
@@ -37,7 +37,7 @@ def get_trip_detail(trip_id: str):
     """
     oid = _validate_trip_oid(trip_id)
 
-    doc = db['trips'].find_one({"_id": oid})
+    doc = itineraries_collection.find_one({"_id": oid})
     if not doc:
         raise HTTPException(status_code=404, detail="Trip not found")
 
@@ -80,11 +80,11 @@ def update_trip_plan(trip_id: str, payload: TripPlanUpdateRequest):
     elif extracted_stops:
         set_fields["stops"] = extracted_stops
 
-    result = canonical_update_one(db['trips'], {"_id": oid}, set_fields=set_fields)
+    result = canonical_update_one(itineraries_collection, {"_id": oid}, set_fields=set_fields)
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Trip not found")
 
-    updated_doc = db['trips'].find_one({"_id": oid})
+    updated_doc = itineraries_collection.find_one({"_id": oid})
     return _serialize_trip(updated_doc, include_plan=True)
 
 
@@ -97,12 +97,12 @@ def delete_trip(trip_id: str):
     """
     oid = _validate_trip_oid(trip_id)
 
-    result = db['trips'].delete_one({"_id": oid})
+    result = itineraries_collection.delete_one({"_id": oid})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Trip not found")
 
     try:
-        db['sessions'].update_many(
+        sessions_collection.update_many(
             {"activeTripId": trip_id},
             {"$set": {"activeTripId": None}}
         )

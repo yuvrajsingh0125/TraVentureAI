@@ -10,7 +10,7 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Query
 from backend.mongo_writes import canonical_update_one
 from backend.schemas import GeocodeBatchRequest, GeocodeBatchResponse, GeocodeResult
-from databases import db
+from databases import geocode_cache_collection, itineraries_collection
 from providers.maps import GOOGLE_MAPS_API_KEY, search_places
 from providers.weather import geocode_location as weather_geocode
 
@@ -73,7 +73,7 @@ def _cache_get(cache_key: str) -> Optional[dict]:
             del _NEGATIVE_CACHE[cache_key]
 
     try:
-        doc = db["geocode_cache"].find_one({"key": cache_key}, {"_id": 0, "value": 1})
+        doc = geocode_cache_collection.find_one({"key": cache_key}, {"_id": 0, "value": 1})
         if doc and isinstance(doc.get("value"), dict):
             with _CACHE_LOCK:
                 _GEOCODE_CACHE[cache_key] = doc["value"]
@@ -89,7 +89,7 @@ def _cache_set(cache_key: str, value: dict) -> None:
         _NEGATIVE_CACHE.pop(cache_key, None)
         _GEOCODE_CACHE[cache_key] = value
     try:
-        db["geocode_cache"].update_one(
+        geocode_cache_collection.update_one(
             {"key": cache_key},
             {"$set": {"key": cache_key, "value": value}},
             upsert=True,
@@ -297,7 +297,7 @@ def _persist_trip_coordinates(
         return
     try:
         oid = ObjectId(trip_id)
-        doc = db["trips"].find_one({"_id": oid})
+        doc = itineraries_collection.find_one({"_id": oid})
         if not doc:
             return
 
@@ -364,7 +364,7 @@ def _persist_trip_coordinates(
             update_fields["destinationCoords"] = dest_coords
 
         if update_fields:
-            canonical_update_one(db["trips"], {"_id": oid}, set_fields=update_fields)
+            canonical_update_one(itineraries_collection, {"_id": oid}, set_fields=update_fields)
     except Exception as exc:
         logger.warning(f"Failed persisting trip coordinates for {trip_id}: {exc}")
 
