@@ -137,10 +137,13 @@ class TestPlannerClusteringAndStays(unittest.TestCase):
             "title": "5-Day Test Loop",
             "destination": "Jaipur",
             "origin": "Jaipur Airport",
-            "duration": 5,
-            "budget": "25000 INR",
-            "status": "planning",
-            "tripPlan": [],
+            "duration": "5 Days",
+            "budget": 25000,
+            "status": "draft",
+            "aiGenerationStatus": "planning",
+            "dailyPlan": [],
+            "stops": [],
+            "__v": 0,
         })
         tid = str(created.inserted_id)
         try:
@@ -151,15 +154,22 @@ class TestPlannerClusteringAndStays(unittest.TestCase):
             res = client.get(f"/api/trips/{tid}")
             self.assertEqual(res.status_code, 200)
             body = res.json()
-            self.assertEqual(len(body["tripPlan"]), 5)
-            self.assertEqual([d["dayNumber"] for d in body["tripPlan"]], [1, 2, 3, 4, 5])
+            self.assertEqual(len(body["dailyPlan"]), 5)
+            self.assertEqual([d["day"] for d in body["dailyPlan"]], [1, 2, 3, 4, 5])
+            self.assertEqual(body["duration"], "5 Days")
+            self.assertEqual(body["status"], "draft")
+            self.assertEqual(body["aiGenerationStatus"], "completed")
+            self.assertEqual(body["budget"], 25000.0)
             self.assertIn("budgetBreakdown", body)
             self.assertEqual(body["budgetBreakdown"]["totalEstimate"], "25,000 INR")
+            self.assertEqual(body["budgetBreakdown"]["accommodation"], 10000.0)
+            self.assertEqual(body["budgetBreakdown"]["food"], 5000.0)
+            self.assertTrue(len(body.get("tripSummary", {}).get("highlights", [])) >= 1)
             self.assertTrue(len(body.get("diningOptions", [])) >= 1)
             self.assertTrue(len(body.get("recommendedStays", [])) >= 1)
             self.assertIn("routeOverview", body)
             # Inline coordinates must be pre-saved on activities so Map loads instantly
-            self.assertIsNotNone(body["tripPlan"][0]["activities"][0].get("lat"))
+            self.assertIsNotNone(body["dailyPlan"][0]["activities"][0].get("lat"))
         finally:
             db["trips"].delete_one({"_id": created.inserted_id})
 
@@ -213,11 +223,14 @@ class TestChatTripSyncAndGeocodePersistence(unittest.TestCase):
             "user_id": "test",
             "title": "Geocode Writeback Trip",
             "destination": "Jaipur",
-            "duration": 2,
-            "status": "completed",
-            "tripPlan": [
-                {"dayNumber": 1, "dayType": "Day 1", "activities": [{"place": test_place}], "stops": []}
+            "duration": "2 Days",
+            "status": "draft",
+            "aiGenerationStatus": "completed",
+            "dailyPlan": [
+                {"day": 1, "title": "Day 1", "activities": [{"activity": test_place, "location": test_place}]}
             ],
+            "stops": [],
+            "__v": 0,
         })
         tid = str(created.inserted_id)
         cache_key = f"{test_place}::Jaipur".lower()
@@ -232,9 +245,10 @@ class TestChatTripSyncAndGeocodePersistence(unittest.TestCase):
             self.assertEqual(data["results"][test_place]["source"], "google_places")
 
             updated = db["trips"].find_one({"_id": created.inserted_id})
-            act = updated["tripPlan"][0]["activities"][0]
+            act = updated["dailyPlan"][0]["activities"][0]
             self.assertAlmostEqual(act["lat"], 26.9855, places=4)
             self.assertEqual(act["geocodeSource"], "google_places")
+            self.assertEqual(updated["__v"], 1)
             self.assertIsNotNone(db["geocode_cache"].find_one({"key": cache_key}))
         finally:
             db["trips"].delete_one({"_id": created.inserted_id})

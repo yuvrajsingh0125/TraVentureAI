@@ -60,32 +60,40 @@ class TestTripsAPIDelete(unittest.TestCase):
         self.test_doc = {
             "title": self.test_title,
             "destination": "Test Desert Oasis",
-            "duration": 3,
-            "budget": "500 USD",
-            "status": "planning",
+            "duration": "1 Days",
+            "budget": 500,
+            "status": "draft",
+            "aiGenerationStatus": "planning",
             "description": "Ephemeral trip fixture for automated delete lifecycle verification.",
-            "tripPlan": [
+            "dailyPlan": [
                 {
-                    "dayNumber": 1,
-                    "dayType": "Arrival & Exploration",
+                    "day": 1,
+                    "title": "Arrival & Exploration",
                     "activities": [
                         {
-                            "place": "Oasis Dunes",
+                            "activity": "Oasis Dunes",
+                            "location": "Oasis Dunes",
                             "time": "10:00 AM",
-                            "type": "Adventure",
-                            "reason": "Test fixture activity",
-                        }
-                    ],
-                    "stops": [
-                        {
-                            "place": "Oasis Basecamp",
-                            "time": "01:00 PM",
-                            "type": "Lunch",
+                            "category": "Adventure",
+                            "whyThisStop": "Test fixture activity",
+                            "description": "Test fixture activity",
                         }
                     ],
                 }
             ],
-            "created_at": datetime.now(timezone.utc),
+            "stops": [
+                {
+                    "name": "Oasis Basecamp",
+                    "notes": "",
+                    "order": 0,
+                    "day": 1,
+                    "time": "01:00 PM",
+                    "type": "Lunch",
+                }
+            ],
+            "createdAt": datetime.now(timezone.utc),
+            "updatedAt": datetime.now(timezone.utc),
+            "__v": 0,
         }
         res = db['trips'].insert_one(self.test_doc)
         self.test_trip_id = str(res.inserted_id)
@@ -203,7 +211,7 @@ class TestTripsAPIDelete(unittest.TestCase):
         )
 
     def test_update_trip_plan_success(self):
-        """Verify PATCH /api/trips/{id}/plan persists added, edited, and reordered items."""
+        """Verify PATCH /api/trips/{id}/plan persists added, edited, and reordered canonical items."""
         updated_plan = [
             {
                 "dayNumber": 1,
@@ -218,13 +226,15 @@ class TestTripsAPIDelete(unittest.TestCase):
         res = self.client.patch(f"/api/trips/{self.test_trip_id}/plan", json={"tripPlan": updated_plan})
         self.assertEqual(res.status_code, 200, f"Expected 200, got {res.status_code}: {res.text}")
         data = res.json()
-        self.assertEqual(len(data["tripPlan"]), 1)
-        self.assertEqual(data["tripPlan"][0]["activities"][0]["place"], "Added Activity B")
-        self.assertEqual(data["tripPlan"][0]["stops"][0]["place"], "Corner Cafe")
+        self.assertEqual(len(data["dailyPlan"]), 1)
+        self.assertEqual(data["dailyPlan"][0]["activities"][0]["activity"], "Added Activity B")
+        self.assertEqual(data["stops"][0]["name"], "Corner Cafe")
+        self.assertEqual(data["duration"], "1 Days")
+        self.assertEqual(data["__v"], 1)
 
         # Confirm persistence in MongoDB
         fetched = self.client.get(f"/api/trips/{self.test_trip_id}").json()
-        self.assertEqual(fetched["tripPlan"][0]["dayType"], "Inline Edited Day")
+        self.assertEqual(fetched["dailyPlan"][0]["title"], "Inline Edited Day")
 
     def test_update_trip_plan_invalid_and_not_found(self):
         """Verify PATCH /api/trips/{id}/plan handles malformed IDs and missing documents cleanly."""
