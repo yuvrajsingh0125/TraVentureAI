@@ -1,8 +1,8 @@
-streamlit
 openai
 pymongo[srv]
-elevenlabs
 python-dotenv
 fastapi
 uvicorn
+requests
+pydantic
 PyJWT
