@@ -36,6 +36,60 @@ PRICE_MAP = {
     "PRICE_LEVEL_VERY_EXPENSIVE": "$$$$"
 }
 
+_MODE_ALIASES = {
+    "walk": "WALK",
+    "walking": "WALK",
+    "bicycle": "BICYCLE",
+    "cycling": "BICYCLE",
+    "bike": "BICYCLE",
+    "public_transport": "TRANSIT",
+    "train": "TRANSIT",
+    "transit": "TRANSIT",
+    "car": "DRIVE",
+    "driving": "DRIVE",
+    "mixed": "DRIVE",
+    "drive": "DRIVE",
+}
+
+
+def decode_polyline(encoded: str) -> list[list[float]]:
+    """Decode a Google encoded polyline string (1e-5 precision) into GeoJSON [lng, lat] pairs."""
+    if not encoded or not isinstance(encoded, str):
+        return []
+
+    coords: list[list[float]] = []
+    index = 0
+    lat = 0
+    lng = 0
+    length = len(encoded)
+
+    while index < length:
+        for is_lng in (False, True):
+            shift = 0
+            result = 0
+            while index < length:
+                b = ord(encoded[index]) - 63
+                index += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20:
+                    break
+            delta = ~(result >> 1) if (result & 1) else (result >> 1)
+            if is_lng:
+                lng += delta
+            else:
+                lat += delta
+        coords.append([round(lng * 1e-5, 6), round(lat * 1e-5, 6)])
+
+    return coords
+
+
+def normalize_travel_mode(mode: str | None) -> str:
+    """Normalize TraVentureAI/mean_mini travel modes into Google Routes API travelMode."""
+    if not isinstance(mode, str) or not mode.strip():
+        return "DRIVE"
+    return _MODE_ALIASES.get(mode.strip().lower(), "DRIVE")
+
 
 def _normalize_place(raw_place):
     """Normalize raw Google Places API response into a clean dictionary."""
@@ -178,7 +232,10 @@ def compute_route(origin, destination, mode="DRIVE"):
     headers = {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": GOOGLE_MAPS_API_KEY,
-        "X-Goog-FieldMask": "routes.duration,routes.distanceMeters,routes.description,routes.warnings"
+        "X-Goog-FieldMask": (
+            "routes.duration,routes.distanceMeters,routes.description,"
+            "routes.warnings,routes.polyline.encodedPolyline"
+        ),
     }
 
     def _format_waypoint(point):
@@ -193,8 +250,7 @@ def compute_route(origin, destination, mode="DRIVE"):
             }
         return {"address": str(point)}
 
-    valid_modes = {"DRIVE", "WALK", "BICYCLE", "TRANSIT"}
-    travel_mode = mode.upper() if isinstance(mode, str) and mode.upper() in valid_modes else "DRIVE"
+    travel_mode = normalize_travel_mode(mode)
 
     payload = {
         "origin": _format_waypoint(origin),
@@ -224,12 +280,21 @@ def compute_route(origin, destination, mode="DRIVE"):
             except ValueError:
                 duration_seconds = 0
 
+        encoded_poly = (primary_route.get("polyline") or {}).get("encodedPolyline") or ""
+        decoded_coords = decode_polyline(encoded_poly)
+        geometry = {"type": "LineString", "coordinates": decoded_coords} if decoded_coords else None
+        distance_km = round(distance_meters / 1000.0, 1)
+        duration_min = round(duration_seconds / 60.0)
+
         return {
             "origin": str(origin),
             "destination": str(destination),
             "mode": travel_mode,
-            "distance_km": round(distance_meters / 1000.0, 1),
-            "duration_minutes": round(duration_seconds / 60.0),
+            "distance_km": distance_km,
+            "duration_minutes": duration_min,
+            "distanceKm": distance_km,
+            "durationMin": duration_min,
+            "geometry": geometry,
             "description": primary_route.get("description", ""),
             "warnings": primary_route.get("warnings", [])
         }

@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from backend.routers import chat, trips, sessions, geocode
+from backend.routers import chat, trips, sessions, geocode, providers
 from databases import mongo_client, sessions_collection
 
 logger = logging.getLogger(__name__)
@@ -44,6 +44,7 @@ app.include_router(chat.router)
 app.include_router(trips.router)
 app.include_router(sessions.router)
 app.include_router(geocode.router)
+app.include_router(providers.router)
 
 
 @app.get("/health", tags=["system"])
