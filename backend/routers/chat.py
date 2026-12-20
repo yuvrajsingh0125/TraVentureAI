@@ -1,6 +1,7 @@
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException
 from backend.auth import AuthContext, can_read_trip, get_current_user
+from backend.mongo_writes import canonical_update_one
 from backend.schemas import ChatRequest, ChatResponse
 from databases import itineraries_collection
 from ai_agent import (
@@ -61,6 +62,20 @@ def chat_endpoint(request: ChatRequest, auth: AuthContext = Depends(get_current_
     try:
         result = agentic_task(messages_payload)
         resolved_trip_id = get_active_turn_trip_id()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        failed_trip_id = get_active_turn_trip_id()
+        if failed_trip_id and ObjectId.is_valid(str(failed_trip_id)):
+            try:
+                canonical_update_one(
+                    itineraries_collection,
+                    {"_id": ObjectId(str(failed_trip_id)), "aiGenerationStatus": "planning"},
+                    set_fields={"aiGenerationStatus": "failed"},
+                )
+            except Exception:
+                pass
+        raise HTTPException(status_code=500, detail="Chat processing failed") from exc
     finally:
         reset_active_turn_trip_id(trip_token)
         reset_active_user_location(loc_token)

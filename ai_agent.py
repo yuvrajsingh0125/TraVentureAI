@@ -548,6 +548,40 @@ def generate_itinerary(trip_id, arguments):
 
     duration = _parse_duration_days(raw_duration, default=3)
 
+    try:
+        return _run_generate_itinerary(
+            trip_id=trip_id,
+            oid=oid,
+            arguments=arguments,
+            existing_doc=existing_doc,
+            destination=destination,
+            duration=duration,
+            budget=budget,
+            origin=origin,
+        )
+    except Exception as exc:
+        if isinstance(oid, ObjectId):
+            try:
+                canonical_update_one(
+                    itineraries_collection,
+                    {'_id': oid, 'aiGenerationStatus': 'planning'},
+                    set_fields={'aiGenerationStatus': 'failed'},
+                )
+            except Exception:
+                pass
+        return f"Failed to generate itinerary for trip ID: {trip_id}. Error: {str(exc)}. You can retry by calling outer_trip with trip_id='{trip_id}'."
+
+
+def _run_generate_itinerary(
+    trip_id,
+    oid,
+    arguments,
+    existing_doc,
+    destination,
+    duration,
+    budget,
+    origin,
+):
     # Stage 1: Discover real candidate places + resolve origin/destination anchor
     anchor = _resolve_anchor_point(origin) if origin else None
     dest_coords = _resolve_anchor_point(destination) if destination else None
