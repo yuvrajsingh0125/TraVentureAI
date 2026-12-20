@@ -26,8 +26,11 @@ while cur and cur != os.path.dirname(cur):
     cur = os.path.dirname(cur)
 
 from fastapi.testclient import TestClient
+import config
 from backend.main import app
 from databases import itineraries_collection
+
+TEST_INTERNAL_SECRET = "test-phase3-internal-secret"
 
 
 class TestTripsAPIDelete(unittest.TestCase):
@@ -40,6 +43,14 @@ class TestTripsAPIDelete(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         """Initialize FastAPI TestClient and verify Atlas DB connectivity."""
+        cls._prev_secret = config.INTERNAL_SERVICE_SECRET
+        config.INTERNAL_SERVICE_SECRET = TEST_INTERNAL_SECRET
+        cls.test_user_id = str(ObjectId())
+        cls.auth_headers = {
+            "X-Internal-Secret": TEST_INTERNAL_SECRET,
+            "X-User-Id": cls.test_user_id,
+            "X-User-Role": "user",
+        }
         cls.client = TestClient(app)
         # Verify MongoDB connection is active
         try:
@@ -50,6 +61,7 @@ class TestTripsAPIDelete(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         """Safety cleanup: delete any orphaned test trips created by this test runner."""
+        config.INTERNAL_SERVICE_SECRET = cls._prev_secret
         try:
             itineraries_collection.delete_many({"title": {"$regex": r"^__test_trip_delete_"}})
         except Exception as e:
@@ -60,6 +72,8 @@ class TestTripsAPIDelete(unittest.TestCase):
         self.unique_id = uuid.uuid4().hex[:12]
         self.test_title = f"__test_trip_delete_{self.unique_id}__"
         self.test_doc = {
+            "createdBy": ObjectId(self.test_user_id),
+            "isActive": True,
             "title": self.test_title,
             "destination": "Test Desert Oasis",
             "duration": "1 Days",
@@ -116,7 +130,7 @@ class TestTripsAPIDelete(unittest.TestCase):
         3. Direct MongoDB query confirms the document is deleted from the database.
         """
         # 1. Execute DELETE
-        response = self.client.delete(f"/api/trips/{self.test_trip_id}")
+        response = self.client.delete(f"/api/trips/{self.test_trip_id}", headers=self.auth_headers)
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data.get("status"), "ok")
@@ -124,7 +138,7 @@ class TestTripsAPIDelete(unittest.TestCase):
         self.assertIn("deleted successfully", data.get("message", "").lower())
 
         # 2. Subsequent GET must return 404
-        get_res = self.client.get(f"/api/trips/{self.test_trip_id}")
+        get_res = self.client.get(f"/api/trips/{self.test_trip_id}", headers=self.auth_headers)
         self.assertEqual(get_res.status_code, 404)
         get_data = get_res.json()
         self.assertEqual(get_data.get("detail"), "Trip not found")
@@ -143,7 +157,7 @@ class TestTripsAPIDelete(unittest.TestCase):
         non_existent_id = "507f1f77bcf86cd799439011"
         itineraries_collection.delete_one({"_id": ObjectId(non_existent_id)})
 
-        response = self.client.delete(f"/api/trips/{non_existent_id}")
+        response = self.client.delete(f"/api/trips/{non_existent_id}", headers=self.auth_headers)
         self.assertEqual(response.status_code, 404)
         data = response.json()
         self.assertEqual(data.get("detail"), "Trip not found")
@@ -155,11 +169,11 @@ class TestTripsAPIDelete(unittest.TestCase):
         2. Second DELETE on the same ID returns HTTP 404 ('Trip not found').
         """
         # First DELETE
-        res1 = self.client.delete(f"/api/trips/{self.test_trip_id}")
+        res1 = self.client.delete(f"/api/trips/{self.test_trip_id}", headers=self.auth_headers)
         self.assertEqual(res1.status_code, 200)
 
         # Second DELETE (repeated)
-        res2 = self.client.delete(f"/api/trips/{self.test_trip_id}")
+        res2 = self.client.delete(f"/api/trips/{self.test_trip_id}", headers=self.auth_headers)
         self.assertEqual(res2.status_code, 404)
         data = res2.json()
         self.assertEqual(data.get("detail"), "Trip not found")
@@ -181,7 +195,7 @@ class TestTripsAPIDelete(unittest.TestCase):
         ]
         for bad_id in malformed_ids:
             with self.subTest(bad_id=bad_id):
-                response = self.client.delete(f"/api/trips/{bad_id}")
+                response = self.client.delete(f"/api/trips/{bad_id}", headers=self.auth_headers)
                 self.assertEqual(
                     response.status_code,
                     400,
@@ -195,18 +209,18 @@ class TestTripsAPIDelete(unittest.TestCase):
         Verify that after deletion, the trip is excluded from GET /api/trips summary list.
         """
         # Prior to deletion, trip must appear in list
-        list_before = self.client.get("/api/trips").json()
+        list_before = self.client.get("/api/trips", headers=self.auth_headers).json()
         self.assertTrue(
             any(t["_id"] == self.test_trip_id for t in list_before),
             "Test trip not found in GET /api/trips prior to deletion",
         )
 
         # Delete the trip
-        del_res = self.client.delete(f"/api/trips/{self.test_trip_id}")
+        del_res = self.client.delete(f"/api/trips/{self.test_trip_id}", headers=self.auth_headers)
         self.assertEqual(del_res.status_code, 200)
 
         # After deletion, trip must be omitted from list
-        list_after = self.client.get("/api/trips").json()
+        list_after = self.client.get("/api/trips", headers=self.auth_headers).json()
         self.assertFalse(
             any(t["_id"] == self.test_trip_id for t in list_after),
             "Deleted trip still present in GET /api/trips summary list",
@@ -225,7 +239,11 @@ class TestTripsAPIDelete(unittest.TestCase):
                 "stops": [{"place": "Corner Cafe", "time": "04:00 PM", "type": "Snack"}],
             }
         ]
-        res = self.client.patch(f"/api/trips/{self.test_trip_id}/plan", json={"tripPlan": updated_plan})
+        res = self.client.patch(
+            f"/api/trips/{self.test_trip_id}/plan",
+            json={"tripPlan": updated_plan},
+            headers=self.auth_headers,
+        )
         self.assertEqual(res.status_code, 200, f"Expected 200, got {res.status_code}: {res.text}")
         data = res.json()
         self.assertEqual(len(data["dailyPlan"]), 1)
@@ -235,16 +253,20 @@ class TestTripsAPIDelete(unittest.TestCase):
         self.assertEqual(data["__v"], 1)
 
         # Confirm persistence in MongoDB
-        fetched = self.client.get(f"/api/trips/{self.test_trip_id}").json()
+        fetched = self.client.get(f"/api/trips/{self.test_trip_id}", headers=self.auth_headers).json()
         self.assertEqual(fetched["dailyPlan"][0]["title"], "Inline Edited Day")
 
     def test_update_trip_plan_invalid_and_not_found(self):
         """Verify PATCH /api/trips/{id}/plan handles malformed IDs and missing documents cleanly."""
-        bad_res = self.client.patch("/api/trips/invalid-id/plan", json={"tripPlan": []})
+        bad_res = self.client.patch("/api/trips/invalid-id/plan", json={"tripPlan": []}, headers=self.auth_headers)
         self.assertEqual(bad_res.status_code, 400)
 
         missing_oid = str(ObjectId())
-        missing_res = self.client.patch(f"/api/trips/{missing_oid}/plan", json={"tripPlan": []})
+        missing_res = self.client.patch(
+            f"/api/trips/{missing_oid}/plan",
+            json={"tripPlan": []},
+            headers=self.auth_headers,
+        )
         self.assertEqual(missing_res.status_code, 404)
 
 

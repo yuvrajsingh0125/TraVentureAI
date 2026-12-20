@@ -25,10 +25,19 @@ if root_dir not in sys.path:
     sys.path.insert(0, root_dir)
 
 from backend.main import app
+import config
 from databases import itineraries_collection, sessions_collection
 
 
 def run_challenge_suite():
+    if not config.INTERNAL_SERVICE_SECRET:
+        config.INTERNAL_SERVICE_SECRET = "challenge-internal-secret"
+    owner_oid = ObjectId()
+    auth_headers = {
+        "X-Internal-Secret": config.INTERNAL_SERVICE_SECRET,
+        "X-User-Id": str(owner_oid),
+        "X-User-Role": "user",
+    }
     client = TestClient(app)
     results = {
         "passed": 0,
@@ -55,13 +64,18 @@ def run_challenge_suite():
     def create_scratch_trip(tag="adversarial"):
         scratch_id = uuid.uuid4().hex[:10]
         doc = {
+            "createdBy": owner_oid,
+            "isActive": True,
             "title": f"__challenge_fixture_{tag}_{scratch_id}__",
             "destination": "Stress Test City",
-            "duration": 2,
-            "budget": "100 USD",
-            "status": "planning",
-            "created_at": datetime.now(timezone.utc),
-            "tripPlan": []
+            "duration": "2 Days",
+            "budget": 100,
+            "status": "draft",
+            "createdAt": datetime.now(timezone.utc),
+            "updatedAt": datetime.now(timezone.utc),
+            "dailyPlan": [],
+            "stops": [],
+            "__v": 0,
         }
         res = itineraries_collection.insert_one(doc)
         return str(res.inserted_id)
@@ -73,14 +87,14 @@ def run_challenge_suite():
         print("\n=== Vector 1: Boundary & Adversarial Malformed IDs ===")
 
         # A: Length boundaries (23 chars, 25 chars)
-        res_23 = client.delete("/api/trips/507f1f77bcf86cd79943901")
+        res_23 = client.delete("/api/trips/507f1f77bcf86cd79943901", headers=auth_headers)
         record_result(
             "Boundary: 23 chars hex returns 400",
             res_23.status_code == 400 and res_23.json().get("detail") == "Invalid trip_id format",
             f"status={res_23.status_code}, body={res_23.text}"
         )
 
-        res_25 = client.delete("/api/trips/507f1f77bcf86cd799439011a")
+        res_25 = client.delete("/api/trips/507f1f77bcf86cd799439011a", headers=auth_headers)
         record_result(
             "Boundary: 25 chars hex returns 400",
             res_25.status_code == 400 and res_25.json().get("detail") == "Invalid trip_id format",
@@ -88,14 +102,14 @@ def run_challenge_suite():
         )
 
         # B: Non-hex characters
-        res_nonhex1 = client.delete("/api/trips/507f1f77bcf86cd79943901g")
+        res_nonhex1 = client.delete("/api/trips/507f1f77bcf86cd79943901g", headers=auth_headers)
         record_result(
             "Non-hex: 24 chars containing 'g' returns 400",
             res_nonhex1.status_code == 400 and res_nonhex1.json().get("detail") == "Invalid trip_id format",
             f"status={res_nonhex1.status_code}, body={res_nonhex1.text}"
         )
 
-        res_nonhex2 = client.delete("/api/trips/zzzzzzzzzzzzzzzzzzzzzzzz")
+        res_nonhex2 = client.delete("/api/trips/zzzzzzzzzzzzzzzzzzzzzzzz", headers=auth_headers)
         record_result(
             "Non-hex: 24 'z' chars returns 400",
             res_nonhex2.status_code == 400 and res_nonhex2.json().get("detail") == "Invalid trip_id format",
@@ -103,7 +117,7 @@ def run_challenge_suite():
         )
 
         # C: Whitespace variations
-        res_spaces = client.delete("/api/trips/%20%20%20")
+        res_spaces = client.delete("/api/trips/%20%20%20", headers=auth_headers)
         record_result(
             "Whitespace: URL-encoded spaces returns 400",
             res_spaces.status_code == 400 and res_spaces.json().get("detail") == "Invalid trip_id format",
@@ -111,7 +125,7 @@ def run_challenge_suite():
         )
 
         padded_id = " 507f1f77bcf86cd799439011 "
-        res_padded = client.delete(f"/api/trips/{padded_id}")
+        res_padded = client.delete(f"/api/trips/{padded_id}", headers=auth_headers)
         record_result(
             "Whitespace: Leading/trailing whitespace returns 400",
             res_padded.status_code == 400 and res_padded.json().get("detail") == "Invalid trip_id format",
@@ -131,21 +145,21 @@ def run_challenge_suite():
         ]
 
         for desc, vec in special_vectors:
-            r = client.delete(f"/api/trips/{vec}")
+            r = client.delete(f"/api/trips/{vec}", headers=auth_headers)
             # Should be 400 (or 404/405 if path resolution redirects), but never 500
             passed = r.status_code in [400, 404] and r.status_code != 500
             record_result(f"Adversarial string ({desc}) rejected safely", passed, f"status={r.status_code}")
 
         # E: Empty path parameter
         # DELETE /api/trips or /api/trips/ (FastAPI returns 405 Method Not Allowed)
-        res_empty = client.delete("/api/trips")
+        res_empty = client.delete("/api/trips", headers=auth_headers)
         record_result(
             "Empty ID: DELETE /api/trips returns 405 Method Not Allowed",
             res_empty.status_code == 405,
             f"status={res_empty.status_code}"
         )
 
-        res_empty_slash = client.delete("/api/trips/")
+        res_empty_slash = client.delete("/api/trips/", headers=auth_headers)
         record_result(
             "Empty ID: DELETE /api/trips/ returns 405 Method Not Allowed",
             res_empty_slash.status_code == 405,
@@ -156,7 +170,7 @@ def run_challenge_suite():
         print("\n=== Vector 2: Uppercase Hex Handling ===")
         # Test 1: Uppercase hex non-existent ID -> ObjectId.is_valid is True, returns 404
         upper_non_existent = "507F1F77BCF86CD799439011"
-        res_upper_missing = client.delete(f"/api/trips/{upper_non_existent}")
+        res_upper_missing = client.delete(f"/api/trips/{upper_non_existent}", headers=auth_headers)
         record_result(
             "Uppercase hex (non-existent) returns 404 Not Found",
             res_upper_missing.status_code == 404 and res_upper_missing.json().get("detail") == "Trip not found",
@@ -165,7 +179,7 @@ def run_challenge_suite():
 
         # Test 2: Scratch trip deleted using uppercase hex string
         scratch_upper = create_scratch_trip(tag="upper_hex")
-        res_upper_del = client.delete(f"/api/trips/{scratch_upper.upper()}")
+        res_upper_del = client.delete(f"/api/trips/{scratch_upper.upper()}", headers=auth_headers)
         record_result(
             "Uppercase hex (existing trip) successfully deleted (ObjectId case-insensitivity)",
             res_upper_del.status_code == 200 and res_upper_del.json().get("status") == "ok",
@@ -191,7 +205,7 @@ def run_challenge_suite():
         for candidate in non_existent_candidates:
             # Ensure not in DB
             itineraries_collection.delete_one({"_id": ObjectId(candidate)})
-            r_ne = client.delete(f"/api/trips/{candidate}")
+            r_ne = client.delete(f"/api/trips/{candidate}", headers=auth_headers)
             record_result(
                 f"Non-existent valid ObjectId ({candidate[:8]}...) returns 404",
                 r_ne.status_code == 404 and r_ne.json().get("detail") == "Trip not found",
@@ -211,7 +225,7 @@ def run_challenge_suite():
 
         def worker():
             barrier.wait()  # Align all threads to fire simultaneously
-            resp = client.delete(f"/api/trips/{concurrent_target_id}")
+            resp = client.delete(f"/api/trips/{concurrent_target_id}", headers=auth_headers)
             return resp.status_code, resp.json()
 
         with ThreadPoolExecutor(max_workers=num_threads) as executor:
@@ -255,7 +269,7 @@ def run_challenge_suite():
 
         def worker_20():
             barrier_20.wait()
-            resp = client.delete(f"/api/trips/{concurrent_target_id_20}")
+            resp = client.delete(f"/api/trips/{concurrent_target_id_20}", headers=auth_headers)
             return resp.status_code, resp.json()
 
         with ThreadPoolExecutor(max_workers=num_threads_20) as executor:
@@ -282,6 +296,7 @@ def run_challenge_suite():
         session_id = f"test_session_{uuid.uuid4().hex[:8]}"
         session_doc = {
             "id": session_id,
+            "userId": str(owner_oid),
             "title": "Ephemeral Session for Deletion Cascade Test",
             "messages": [],
             "activeTripId": trip_for_session,
@@ -291,7 +306,7 @@ def run_challenge_suite():
         sessions_collection.insert_one(session_doc)
 
         # Delete the trip
-        del_res = client.delete(f"/api/trips/{trip_for_session}")
+        del_res = client.delete(f"/api/trips/{trip_for_session}", headers=auth_headers)
         record_result(
             "Trip deletion with active session reference succeeds (200)",
             del_res.status_code == 200,

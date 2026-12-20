@@ -24,12 +24,15 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+from bson import ObjectId
+import config
 from fastapi.testclient import TestClient
 from backend.main import app
 from databases import sessions_collection
 
 
 TEST_PREFIX = "__stress_test_session_"
+TEST_INTERNAL_SECRET = "test-phase3-stress-secret"
 
 
 def cleanup_test_sessions():
@@ -45,11 +48,20 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        cls._prev_secret = config.INTERNAL_SERVICE_SECRET
+        config.INTERNAL_SERVICE_SECRET = TEST_INTERNAL_SECRET
+        cls.test_user_id = str(ObjectId())
+        cls.auth_headers = {
+            "X-Internal-Secret": TEST_INTERNAL_SECRET,
+            "X-User-Id": cls.test_user_id,
+            "X-User-Role": "user",
+        }
         cls.client = TestClient(app)
         cleanup_test_sessions()
 
     @classmethod
     def tearDownClass(cls):
+        config.INTERNAL_SERVICE_SECRET = cls._prev_secret
         cleanup_test_sessions()
         # Verify 100% clean
         residual_count = sessions_collection.count_documents({"id": {"$regex": f"^{TEST_PREFIX}"}})
@@ -71,7 +83,7 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
             "title": "Missing ID Trip",
             "messages": [{"role": "user", "content": "Hello"}],
         }
-        res = self.client.post("/api/sessions", json=payload)
+        res = self.client.post("/api/sessions", json=payload, headers=self.auth_headers)
         self.assertEqual(res.status_code, 422, f"Expected 422 for missing 'id', got {res.status_code}: {res.text}")
 
     def test_empty_string_id_payload(self):
@@ -81,7 +93,7 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
             "title": "Empty ID Trip",
             "messages": []
         }
-        res = self.client.post("/api/sessions", json=payload)
+        res = self.client.post("/api/sessions", json=payload, headers=self.auth_headers)
         self.assertEqual(res.status_code, 400, f"Expected 400 for empty id, got {res.status_code}: {res.text}")
         self.assertIn("cannot be empty", res.json().get("detail", "").lower())
 
@@ -92,7 +104,7 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
             "title": "Whitespace ID Trip",
             "messages": []
         }
-        res = self.client.post("/api/sessions", json=payload)
+        res = self.client.post("/api/sessions", json=payload, headers=self.auth_headers)
         self.assertEqual(res.status_code, 400, f"Expected 400 for whitespace id, got {res.status_code}: {res.text}")
         self.assertIn("cannot be empty", res.json().get("detail", "").lower())
 
@@ -103,7 +115,7 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
             "title": "Dict ID Trip",
             "messages": []
         }
-        res = self.client.post("/api/sessions", json=payload)
+        res = self.client.post("/api/sessions", json=payload, headers=self.auth_headers)
         self.assertEqual(res.status_code, 422)
 
     def test_extra_fields_ignored_safely(self):
@@ -120,7 +132,7 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
             "__proto__": {"injected": True},
             "unauthorized_field": [1, 2, 3]
         }
-        res = self.client.post("/api/sessions", json=payload)
+        res = self.client.post("/api/sessions", json=payload, headers=self.auth_headers)
         self.assertEqual(res.status_code, 200, f"Expected 200, got {res.status_code}: {res.text}")
         data = res.json()
         self.assertNotIn("admin", data)
@@ -153,13 +165,13 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
             "activeTripId": "6ac29496e138b34f828a1102"
         }
 
-        res = self.client.post("/api/sessions", json=payload)
+        res = self.client.post("/api/sessions", json=payload, headers=self.auth_headers)
         self.assertEqual(res.status_code, 200, f"Failed on huge message list: {res.status_code}")
         data = res.json()
         self.assertEqual(len(data.get("messages", [])), 250)
 
         # Retrieve via GET /api/sessions/{session_id}
-        get_res = self.client.get(f"/api/sessions/{self.session_id}")
+        get_res = self.client.get(f"/api/sessions/{self.session_id}", headers=self.auth_headers)
         self.assertEqual(get_res.status_code, 200)
         get_data = get_res.json()
         self.assertEqual(len(get_data.get("messages", [])), 250)
@@ -173,7 +185,7 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
             "title": "Invalid Message Test",
             "messages": [{"content": "Missing role field"}]
         }
-        res1 = self.client.post("/api/sessions", json=payload1)
+        res1 = self.client.post("/api/sessions", json=payload1, headers=self.auth_headers)
         self.assertEqual(res1.status_code, 422)
 
         # Role not string
@@ -188,7 +200,7 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
             "title": "Invalid Message Test 3",
             "messages": [{"role": {"nested": "dict"}, "content": "Dict role"}]
         }
-        res3 = self.client.post("/api/sessions", json=payload3)
+        res3 = self.client.post("/api/sessions", json=payload3, headers=self.auth_headers)
         self.assertEqual(res3.status_code, 422)
 
     def test_unicode_and_special_character_id_and_title(self):
@@ -202,14 +214,14 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
         }
 
         try:
-            res = self.client.post("/api/sessions", json=payload)
+            res = self.client.post("/api/sessions", json=payload, headers=self.auth_headers)
             self.assertEqual(res.status_code, 200)
             data = res.json()
             self.assertEqual(data["id"], unicode_id)
             self.assertEqual(data["title"], unicode_title)
 
             # Retrieve with URL-encoded path
-            get_res = self.client.get(f"/api/sessions/{unicode_id}")
+            get_res = self.client.get(f"/api/sessions/{unicode_id}", headers=self.auth_headers)
             self.assertEqual(get_res.status_code, 200)
             self.assertEqual(get_res.json()["title"], unicode_title)
         finally:
@@ -217,7 +229,7 @@ class TestSessionsBoundaryAdversarial(unittest.TestCase):
 
     def test_empty_json_body(self):
         """Verify POST /api/sessions with empty body `{}` returns 422."""
-        res = self.client.post("/api/sessions", json={})
+        res = self.client.post("/api/sessions", json={}, headers=self.auth_headers)
         self.assertEqual(res.status_code, 422)
 
 
@@ -226,24 +238,32 @@ class TestSessionNotFoundAndLifecycle(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        cls._prev_secret = config.INTERNAL_SERVICE_SECRET
+        config.INTERNAL_SERVICE_SECRET = TEST_INTERNAL_SECRET
+        cls.auth_headers = {
+            "X-Internal-Secret": TEST_INTERNAL_SECRET,
+            "X-User-Id": str(ObjectId()),
+            "X-User-Role": "user",
+        }
         cls.client = TestClient(app)
         cleanup_test_sessions()
 
     @classmethod
     def tearDownClass(cls):
+        config.INTERNAL_SERVICE_SECRET = cls._prev_secret
         cleanup_test_sessions()
 
     def test_get_non_existent_returns_404(self):
         """Confirm GET /api/sessions/{id} returns 404 for non-existent session ID."""
         fake_id = f"non_existent_{uuid.uuid4().hex}"
-        res = self.client.get(f"/api/sessions/{fake_id}")
+        res = self.client.get(f"/api/sessions/{fake_id}", headers=self.auth_headers)
         self.assertEqual(res.status_code, 404)
         self.assertEqual(res.json().get("detail"), "Session not found")
 
     def test_delete_non_existent_returns_404(self):
         """Confirm DELETE /api/sessions/{id} returns 404 for non-existent session ID."""
         fake_id = f"non_existent_{uuid.uuid4().hex}"
-        res = self.client.delete(f"/api/sessions/{fake_id}")
+        res = self.client.delete(f"/api/sessions/{fake_id}", headers=self.auth_headers)
         self.assertEqual(res.status_code, 404)
         self.assertEqual(res.json().get("detail"), "Session not found")
 
@@ -264,21 +284,21 @@ class TestSessionNotFoundAndLifecycle(unittest.TestCase):
 
         try:
             # Create
-            res_create = self.client.post("/api/sessions", json=payload)
+            res_create = self.client.post("/api/sessions", json=payload, headers=self.auth_headers)
             self.assertEqual(res_create.status_code, 200)
 
             # First DELETE
-            del_1 = self.client.delete(f"/api/sessions/{session_id}")
+            del_1 = self.client.delete(f"/api/sessions/{session_id}", headers=self.auth_headers)
             self.assertEqual(del_1.status_code, 200)
             self.assertEqual(del_1.json().get("deleted_id"), session_id)
 
             # Second DELETE -> 404
-            del_2 = self.client.delete(f"/api/sessions/{session_id}")
+            del_2 = self.client.delete(f"/api/sessions/{session_id}", headers=self.auth_headers)
             self.assertEqual(del_2.status_code, 404)
             self.assertEqual(del_2.json().get("detail"), "Session not found")
 
             # Third DELETE -> 404
-            del_3 = self.client.delete(f"/api/sessions/{session_id}")
+            del_3 = self.client.delete(f"/api/sessions/{session_id}", headers=self.auth_headers)
             self.assertEqual(del_3.status_code, 404)
             self.assertEqual(del_3.json().get("detail"), "Session not found")
 
@@ -291,11 +311,19 @@ class TestSessionConcurrency(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        cls._prev_secret = config.INTERNAL_SERVICE_SECRET
+        config.INTERNAL_SERVICE_SECRET = TEST_INTERNAL_SECRET
+        cls.auth_headers = {
+            "X-Internal-Secret": TEST_INTERNAL_SECRET,
+            "X-User-Id": str(ObjectId()),
+            "X-User-Role": "user",
+        }
         cls.client = TestClient(app)
         cleanup_test_sessions()
 
     @classmethod
     def tearDownClass(cls):
+        config.INTERNAL_SERVICE_SECRET = cls._prev_secret
         cleanup_test_sessions()
 
     def test_concurrent_initial_upserts(self):
@@ -307,6 +335,7 @@ class TestSessionConcurrency(unittest.TestCase):
         - Final document is valid and retrievable via GET
         """
         shared_id = f"{TEST_PREFIX}concurrent_init_{uuid.uuid4().hex[:8]}"
+        headers = self.auth_headers
 
         def worker_post(idx: int):
             payload = {
@@ -316,7 +345,7 @@ class TestSessionConcurrency(unittest.TestCase):
                 "updatedAt": datetime.now(timezone.utc).isoformat()
             }
             client = TestClient(app)
-            return client.post("/api/sessions", json=payload)
+            return client.post("/api/sessions", json=payload, headers=headers)
 
         try:
             with ThreadPoolExecutor(max_workers=10) as executor:
@@ -333,7 +362,7 @@ class TestSessionConcurrency(unittest.TestCase):
             self.assertEqual(len(docs), 1, f"Expected 1 document, found {len(docs)} duplicates in sessions_collection")
 
             # Verify GET returns 200
-            get_res = self.client.get(f"/api/sessions/{shared_id}")
+            get_res = self.client.get(f"/api/sessions/{shared_id}", headers=self.auth_headers)
             self.assertEqual(get_res.status_code, 200)
             self.assertEqual(get_res.json()["id"], shared_id)
 
@@ -349,13 +378,14 @@ class TestSessionConcurrency(unittest.TestCase):
         - No race conditions corrupt the document structure
         """
         shared_id = f"{TEST_PREFIX}concurrent_update_{uuid.uuid4().hex[:8]}"
+        headers = self.auth_headers
         initial_payload = {
             "id": shared_id,
             "title": "Baseline Concurrent Session",
             "messages": [{"role": "user", "content": "Seed message"}],
             "activeTripId": "6ac29496e138b34f828a1102"
         }
-        init_res = self.client.post("/api/sessions", json=initial_payload)
+        init_res = self.client.post("/api/sessions", json=initial_payload, headers=self.auth_headers)
         self.assertEqual(init_res.status_code, 200)
 
         def worker_update(idx: int):
@@ -370,7 +400,7 @@ class TestSessionConcurrency(unittest.TestCase):
                 "updatedAt": datetime.now(timezone.utc).isoformat()
             }
             client = TestClient(app)
-            return client.post("/api/sessions", json=payload)
+            return client.post("/api/sessions", json=payload, headers=headers)
 
         try:
             with ThreadPoolExecutor(max_workers=10) as executor:
@@ -385,7 +415,7 @@ class TestSessionConcurrency(unittest.TestCase):
             self.assertEqual(len(docs), 1, f"Found {len(docs)} documents after 20 concurrent updates")
 
             # Verify GET retrieval
-            get_res = self.client.get(f"/api/sessions/{shared_id}")
+            get_res = self.client.get(f"/api/sessions/{shared_id}", headers=self.auth_headers)
             self.assertEqual(get_res.status_code, 200)
             doc_data = get_res.json()
             self.assertEqual(doc_data["id"], shared_id)

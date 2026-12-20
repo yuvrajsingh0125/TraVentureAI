@@ -22,9 +22,13 @@ while cur and cur != os.path.dirname(cur):
         break
     cur = os.path.dirname(cur)
 
+from bson import ObjectId
+import config
 from fastapi.testclient import TestClient
 from backend.main import app
 from backend.routers.geocode import _GEOCODE_CACHE, resolve_place_coordinates, resolve_destination_coordinates
+
+TEST_INTERNAL_SECRET = "test-phase3-geocode-secret"
 
 
 class TestGeocodeAPI(unittest.TestCase):
@@ -34,11 +38,22 @@ class TestGeocodeAPI(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        cls._prev_secret = config.INTERNAL_SERVICE_SECRET
+        config.INTERNAL_SERVICE_SECRET = TEST_INTERNAL_SECRET
+        cls.auth_headers = {
+            "X-Internal-Secret": TEST_INTERNAL_SECRET,
+            "X-User-Id": str(ObjectId()),
+            "X-User-Role": "user",
+        }
         cls.client = TestClient(app)
+
+    @classmethod
+    def tearDownClass(cls):
+        config.INTERNAL_SERVICE_SECRET = cls._prev_secret
 
     def test_01_geocode_single_place_success(self):
         """Verify geocoding a known landmark with destination context."""
-        resp = self.client.get("/api/geocode", params={"place": "Golden Temple", "destination": "Amritsar"})
+        resp = self.client.get("/api/geocode", params={"place": "Golden Temple", "destination": "Amritsar"}, headers=self.auth_headers)
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
         self.assertIn("lat", data)
@@ -49,7 +64,7 @@ class TestGeocodeAPI(unittest.TestCase):
 
     def test_02_geocode_single_unknown_with_destination_fallback(self):
         """Verify fallback to destination approximation when place name is obscure."""
-        resp = self.client.get("/api/geocode", params={"place": "CompletelyFakeLandmarkXYZ999", "destination": "Amritsar"})
+        resp = self.client.get("/api/geocode", params={"place": "CompletelyFakeLandmarkXYZ999", "destination": "Amritsar"}, headers=self.auth_headers)
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
         self.assertIn("lat", data)
@@ -59,7 +74,7 @@ class TestGeocodeAPI(unittest.TestCase):
 
     def test_03_geocode_single_not_found_without_destination(self):
         """Verify 404 is returned when place cannot be resolved and no destination is provided."""
-        resp = self.client.get("/api/geocode", params={"place": "NonExistentPlaceZQX987321"})
+        resp = self.client.get("/api/geocode", params={"place": "NonExistentPlaceZQX987321"}, headers=self.auth_headers)
         self.assertEqual(resp.status_code, 404)
         self.assertIn("detail", resp.json())
 
@@ -69,7 +84,7 @@ class TestGeocodeAPI(unittest.TestCase):
             "places": ["Golden Temple", "Jallianwala Bagh", "Partition Museum", "Local Chai Stall"],
             "destination": "Amritsar"
         }
-        resp = self.client.post("/api/geocode/batch", json=payload)
+        resp = self.client.post("/api/geocode/batch", json=payload, headers=self.auth_headers)
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
 
@@ -98,7 +113,7 @@ class TestGeocodeAPI(unittest.TestCase):
             "source": "nominatim"
         }
 
-        resp = self.client.get("/api/geocode", params={"place": "test_custom_marker", "destination": "Amritsar"})
+        resp = self.client.get("/api/geocode", params={"place": "test_custom_marker", "destination": "Amritsar"}, headers=self.auth_headers)
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
         self.assertEqual(data["lat"], 31.63)
@@ -117,7 +132,7 @@ class TestGeocodeAPI(unittest.TestCase):
             "places": ["1135 AD Restaurant", "Johari Bazaar", "LMB (Lakshmi Mishthan Bhandar)", "Hawa Mahal"],
             "destination": "Jaipur"
         }
-        resp = self.client.post("/api/geocode/batch", json=payload)
+        resp = self.client.post("/api/geocode/batch", json=payload, headers=self.auth_headers)
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
         dest = data["destination_coords"]

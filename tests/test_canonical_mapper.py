@@ -255,8 +255,10 @@ class TestMongoWrites(unittest.TestCase):
 class TestAgentCanonicalMutations(unittest.TestCase):
     def test_outer_trip_sets_canonical_defaults(self):
         import ai_agent
+        from backend.auth import AuthContext
 
         fake_oid = ObjectId()
+        owner_oid = ObjectId()
         inserted_docs = []
 
         class FakeTrips:
@@ -265,6 +267,7 @@ class TestAgentCanonicalMutations(unittest.TestCase):
                 return MagicMock(inserted_id=fake_oid)
 
         token = ai_agent._active_turn_trip_id.set(None)
+        auth_token = ai_agent.set_active_auth_context(AuthContext(user_id=str(owner_oid), role="user"))
         try:
             with patch.object(ai_agent, "itineraries_collection", FakeTrips()), patch.object(
                 ai_agent, "generate_itinerary", return_value="ok"
@@ -277,12 +280,16 @@ class TestAgentCanonicalMutations(unittest.TestCase):
                     "budget": "1500 USD",
                 })
         finally:
+            ai_agent.reset_active_auth_context(auth_token)
             ai_agent._active_turn_trip_id.reset(token)
 
         self.assertEqual(res, "ok")
         mock_gen.assert_called_once()
         self.assertEqual(len(inserted_docs), 1)
         doc = inserted_docs[0]
+        self.assertEqual(doc["createdBy"], owner_oid)
+        self.assertNotIn("user_id", doc)
+        self.assertTrue(doc["isActive"])
         self.assertEqual(doc["title"], "4-Day Kyoto Trip")
         self.assertEqual(doc["duration"], "4 Days")
         self.assertEqual(doc["startDate"], datetime(2026, 7, 1, 0, 0, tzinfo=timezone.utc))
@@ -299,14 +306,18 @@ class TestAgentCanonicalMutations(unittest.TestCase):
 
     def test_update_itinerary_bounds_stops_and_protected_fields(self):
         import ai_agent
+        from backend.auth import AuthContext
 
         oid = ObjectId()
+        owner_oid = ObjectId()
         state = {
             "_id": oid,
+            "createdBy": owner_oid,
             "title": "2-Day Jaipur Trip",
             "destination": "Jaipur",
             "duration": "2 Days",
             "status": "draft",
+            "isActive": True,
             "dailyPlan": [
                 {"day": 1, "title": "Day 1", "activities": []},
                 {"day": 2, "title": "Day 2", "activities": []},
@@ -329,6 +340,7 @@ class TestAgentCanonicalMutations(unittest.TestCase):
                 return MagicMock(matched_count=1, modified_count=1)
 
         token = ai_agent._active_turn_trip_id.set(None)
+        auth_token = ai_agent.set_active_auth_context(AuthContext(user_id=str(owner_oid), role="user"))
         try:
             with patch.object(ai_agent, "itineraries_collection", FakeTrips()):
                 # Protected fields rejected
@@ -405,6 +417,7 @@ class TestAgentCanonicalMutations(unittest.TestCase):
                 self.assertEqual(state["stops"][0]["order"], 0)
                 self.assertGreaterEqual(state["__v"], 4)
         finally:
+            ai_agent.reset_active_auth_context(auth_token)
             ai_agent._active_turn_trip_id.reset(token)
 
 

@@ -29,6 +29,8 @@ while cur and cur != os.path.dirname(cur):
 from bson import ObjectId
 from fastapi.testclient import TestClient
 
+import config
+from backend.auth import AuthContext
 from backend.main import app
 from backend.routers.geocode import _GEOCODE_CACHE, _NEGATIVE_CACHE
 from databases import geocode_cache_collection, itineraries_collection
@@ -42,7 +44,11 @@ from ai_agent import (
     generate_itinerary,
     get_itinerary,
     registry,
+    reset_active_auth_context,
+    set_active_auth_context,
 )
+
+TEST_INTERNAL_SECRET = "test-phase3-planner-secret"
 
 
 def _mock_place(name, lat, lng, addr="Jaipur, Rajasthan, India", rating=4.5, price="$"):
@@ -134,8 +140,10 @@ class TestPlannerClusteringAndStays(unittest.TestCase):
             model_dump_json=lambda indent=2: json.dumps({"choices": [{"message": {"content": llm_json}}]})
         )
 
+        owner_oid = ObjectId()
         created = itineraries_collection.insert_one({
-            "user_id": "test",
+            "createdBy": owner_oid,
+            "isActive": True,
             "title": "5-Day Test Loop",
             "destination": "Jaipur",
             "origin": "Jaipur Airport",
@@ -149,12 +157,21 @@ class TestPlannerClusteringAndStays(unittest.TestCase):
         })
         tid = str(created.inserted_id)
         token = _active_turn_trip_id.set(None)
+        auth_token = set_active_auth_context(AuthContext(user_id=str(owner_oid), role="user"))
         try:
             msg = generate_itinerary(tid, {"destination": "Jaipur", "duration": 5, "origin": "Jaipur Airport", "budget": "25000 INR"})
             self.assertIn("5 days", msg)
 
             client = TestClient(app)
-            res = client.get(f"/api/trips/{tid}")
+            with patch.object(config, "INTERNAL_SERVICE_SECRET", TEST_INTERNAL_SECRET):
+                res = client.get(
+                    f"/api/trips/{tid}",
+                    headers={
+                        "X-Internal-Secret": TEST_INTERNAL_SECRET,
+                        "X-User-Id": str(owner_oid),
+                        "X-User-Role": "user",
+                    },
+                )
             self.assertEqual(res.status_code, 200)
             body = res.json()
             self.assertEqual(len(body["dailyPlan"]), 5)
@@ -174,6 +191,7 @@ class TestPlannerClusteringAndStays(unittest.TestCase):
             # Inline coordinates must be pre-saved on activities so Map loads instantly
             self.assertIsNotNone(body["dailyPlan"][0]["activities"][0].get("lat"))
         finally:
+            reset_active_auth_context(auth_token)
             _active_turn_trip_id.reset(token)
             itineraries_collection.delete_one({"_id": created.inserted_id})
 
@@ -181,22 +199,31 @@ class TestPlannerClusteringAndStays(unittest.TestCase):
 class TestChatTripSyncAndGeocodePersistence(unittest.TestCase):
     def test_get_itinerary_by_trip_id_and_chat_response_returns_active_trip_id(self):
         self.assertIn("trip_id", registry["get_itinerary"]["schema"]["function"]["parameters"]["properties"])
+        owner_oid = ObjectId()
         created = itineraries_collection.insert_one({
-            "user_id": "test",
+            "createdBy": owner_oid,
+            "isActive": True,
             "title": "Targeted Lookup Trip",
             "destination": "Udaipur",
-            "duration": 4,
-            "status": "completed",
-            "tripPlan": [],
+            "duration": "4 Days",
+            "status": "draft",
+            "dailyPlan": [],
         })
         tid = str(created.inserted_id)
+        auth_headers = {
+            "X-Internal-Secret": TEST_INTERNAL_SECRET,
+            "X-User-Id": str(owner_oid),
+            "X-User-Role": "user",
+        }
         try:
             token = _active_turn_trip_id.set(None)
+            auth_token = set_active_auth_context(AuthContext(user_id=str(owner_oid), role="user"))
             try:
                 text = get_itinerary({"trip_id": tid})
                 self.assertIn("Targeted Lookup Trip", text)
                 self.assertEqual(_active_turn_trip_id.get(), tid)
             finally:
+                reset_active_auth_context(auth_token)
                 _active_turn_trip_id.reset(token)
 
             client = TestClient(app)
@@ -205,8 +232,14 @@ class TestChatTripSyncAndGeocodePersistence(unittest.TestCase):
                 _active_turn_trip_id.set(tid)
                 return {"role": "assistant", "text": "Loaded Udaipur itinerary."}
 
-            with patch("backend.routers.chat.agentic_task", side_effect=fake_agentic):
-                res = client.post("/api/chat", json={"messages": [{"role": "user", "content": "Show Udaipur trip"}]})
+            with patch.object(config, "INTERNAL_SERVICE_SECRET", TEST_INTERNAL_SECRET), patch(
+                "backend.routers.chat.agentic_task", side_effect=fake_agentic
+            ):
+                res = client.post(
+                    "/api/chat",
+                    json={"messages": [{"role": "user", "content": "Show Udaipur trip"}]},
+                    headers=auth_headers,
+                )
             self.assertEqual(res.status_code, 200)
             self.assertEqual(res.json()["active_trip_id"], tid)
             self.assertIsNone(_active_turn_trip_id.get())
@@ -223,8 +256,10 @@ class TestChatTripSyncAndGeocodePersistence(unittest.TestCase):
             [_mock_place(test_place, 26.9855, 75.8513)] if "amber" in query.lower() else []
         )
 
+        owner_oid = ObjectId()
         created = itineraries_collection.insert_one({
-            "user_id": "test",
+            "createdBy": owner_oid,
+            "isActive": True,
             "title": "Geocode Writeback Trip",
             "destination": "Jaipur",
             "duration": "2 Days",
@@ -240,10 +275,16 @@ class TestChatTripSyncAndGeocodePersistence(unittest.TestCase):
         cache_key = f"{test_place}::Jaipur".lower()
         try:
             client = TestClient(app)
-            res = client.post(
-                "/api/geocode/batch",
-                json={"places": [test_place], "destination": "Jaipur", "trip_id": tid},
-            )
+            with patch.object(config, "INTERNAL_SERVICE_SECRET", TEST_INTERNAL_SECRET):
+                res = client.post(
+                    "/api/geocode/batch",
+                    json={"places": [test_place], "destination": "Jaipur", "trip_id": tid},
+                    headers={
+                        "X-Internal-Secret": TEST_INTERNAL_SECRET,
+                        "X-User-Id": str(owner_oid),
+                        "X-User-Role": "user",
+                    },
+                )
             self.assertEqual(res.status_code, 200)
             data = res.json()
             self.assertEqual(data["results"][test_place]["source"], "google_places")
