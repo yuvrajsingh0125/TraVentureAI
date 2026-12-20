@@ -21,6 +21,7 @@ interface ChatPanelProps {
   onUserLocationChange?: (loc: UserLocation | null) => void;
   onSendMessage: (text: string) => Promise<void>;
   onFocusItinerary?: () => void;
+  singleTripMode?: boolean;
 }
 
 const QUICK_PROMPTS = [
@@ -37,6 +38,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   onUserLocationChange,
   onSendMessage,
   onFocusItinerary,
+  singleTripMode = false,
 }) => {
   const [input, setInput] = useState('');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -148,7 +150,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             </p>
 
             <div className="mt-5 flex flex-col gap-2 w-full text-left">
-              {QUICK_PROMPTS.map((p, idx) => {
+              {QUICK_PROMPTS.filter((p) => !(singleTripMode && p.label === 'List Saved Trips')).map((p, idx) => {
                 const Icon = p.icon;
                 return (
                   <button
@@ -288,7 +290,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               <span className="text-[10px] text-rose-600">{locationError}</span>
             )}
           </div>
-          {messages.length > 0 && (
+          {messages.length > 0 && !singleTripMode && (
             <button
               type="button"
               onClick={() => onSendMessage('What trips do I currently have saved?')}

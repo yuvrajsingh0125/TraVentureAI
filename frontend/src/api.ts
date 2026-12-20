@@ -14,10 +14,16 @@ import type {
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
 
+export interface SendChatOptions {
+  apiBaseOverride?: string;
+  authToken?: string;
+}
+
 export async function sendChat(
   messages: ChatMessage[],
   tripId?: string | null,
-  userLocation?: UserLocation | null
+  userLocation?: UserLocation | null,
+  options?: SendChatOptions
 ): Promise<ChatResponse> {
   const payload: ChatRequest = { messages };
   if (tripId) {
@@ -26,9 +32,22 @@ export async function sendChat(
   if (userLocation) {
     payload.user_location = userLocation;
   }
-  const res = await fetch(`${API_BASE}/api/chat`, {
+
+  const isEmbedded = Boolean(options?.authToken || options?.apiBaseOverride !== undefined);
+  const rawBase = isEmbedded ? (options?.apiBaseOverride ?? API_BASE) : API_BASE;
+  const baseUrl = rawBase.replace(/\/+$/, '');
+  const endpoint = isEmbedded
+    ? `${baseUrl}/api/trips/${encodeURIComponent(tripId || 'new')}/chat`
+    : `${baseUrl}/api/chat`;
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (options?.authToken) {
+    headers.Authorization = `Bearer ${options.authToken}`;
+  }
+
+  const res = await fetch(endpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
