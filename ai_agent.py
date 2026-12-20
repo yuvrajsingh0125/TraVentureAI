@@ -8,6 +8,14 @@ import re
 import time
 import requests
 from bson import ObjectId
+from backend.canonical_mapper import (
+    parse_iso_date,
+    serialize_canonical_trip,
+    to_canonical_budget_breakdown,
+    to_canonical_daily_plan_and_stops,
+    to_canonical_trip_summary,
+)
+from backend.mongo_writes import canonical_update_one, prepare_canonical_insert
 from databases import db
 from providers.maps import search_places, search_nearby, compute_route, fetch_place_details
 
@@ -424,16 +432,57 @@ def _build_route_overview(day_clusters, anchor, origin_label, destination):
 def outer_trip(arguments):
     trip_id = arguments.get('trip_id')
     if trip_id:
-        # Retry case: skip trip creation and retry itinerary generation directly
+        # Retry case: reset generation status and retry itinerary generation directly
+        if isinstance(trip_id, str) and ObjectId.is_valid(trip_id):
+            canonical_update_one(
+                db['trips'],
+                {'_id': ObjectId(trip_id)},
+                set_fields={'aiGenerationStatus': 'planning'},
+            )
         return generate_itinerary(trip_id, arguments)
 
-    arguments['user_id'] = 'default'
-    arguments['duration'] = _parse_duration_days(arguments.get('duration'), default=3)
-    arguments['status'] = 'planning'
-    arguments['created_at'] = datetime.datetime.now()
-    arguments['tripPlan'] = []
+    duration_int = _parse_duration_days(arguments.get('duration'), default=3)
+    destination = arguments.get('destination')
+    title = (arguments.get('title') or '').strip() or f"{duration_int}-Day {destination or 'Custom'} Trip"
+    start_date = parse_iso_date(arguments.get('start_date') or arguments.get('startDate'))
+    end_date = parse_iso_date(arguments.get('end_date') or arguments.get('endDate'))
+    _, numeric_budget = to_canonical_budget_breakdown(None, arguments.get('budget'))
 
-    result = db['trips'].insert_one(arguments)
+    valid_categories = {'adventure', 'cultural', 'leisure', 'business', 'wellness', 'family', 'other'}
+    valid_styles = {'budget', 'balanced', 'premium'}
+    valid_transport = {'walk', 'bicycle', 'public_transport', 'train', 'car', 'flight', 'mixed'}
+    valid_accom = {'eco_lodge', 'homestay', 'hostel', 'hotel', 'resort', 'other'}
+
+    cat_val = str(arguments.get('category') or '').strip().lower()
+    style_val = str(arguments.get('travelStyle') or '').strip().lower()
+    trans_val = str(arguments.get('transportMode') or '').strip().lower()
+    accom_val = str(arguments.get('accommodationType') or '').strip().lower()
+
+    doc = {
+        'user_id': arguments.get('user_id', 'default'),
+        'title': title,
+        'destination': destination,
+        'origin': arguments.get('origin'),
+        'description': (arguments.get('description') or '').strip(),
+        'startDate': start_date,
+        'endDate': end_date,
+        'duration': f"{duration_int} Days",
+        'budget': numeric_budget,
+        'travelerCount': arguments.get('travelerCount', 1),
+        'category': cat_val if cat_val in valid_categories else 'leisure',
+        'travelStyle': style_val if style_val in valid_styles else 'balanced',
+        'transportMode': trans_val if trans_val in valid_transport else 'mixed',
+        'accommodationType': accom_val if accom_val in valid_accom else 'hotel',
+        'status': 'draft',
+        'aiGenerationStatus': 'planning',
+        'dailyPlan': [],
+        'stops': [],
+    }
+    if arguments.get('createdBy') is not None:
+        doc['createdBy'] = arguments['createdBy']
+
+    prepared_doc = prepare_canonical_insert(doc)
+    result = db['trips'].insert_one(prepared_doc)
     trip_id = str(result.inserted_id)
     _active_turn_trip_id.set(trip_id)
 
@@ -449,7 +498,7 @@ def generate_itinerary(trip_id, arguments):
     budget = arguments.get('budget', 'No budget specified')
     origin = arguments.get('origin')
 
-    existing_doc = db['trips'].find_one({'_id': oid}) if (not destination or not raw_duration or not origin) else None
+    existing_doc = db['trips'].find_one({'_id': oid})
     if existing_doc:
         destination = destination or existing_doc.get('destination')
         raw_duration = raw_duration or existing_doc.get('duration')
@@ -578,6 +627,11 @@ Expected JSON format:
                 time.sleep(2)
 
     if parsed_response is None:
+        canonical_update_one(
+            db['trips'],
+            {'_id': oid},
+            set_fields={'aiGenerationStatus': 'failed'},
+        )
         return f"Failed to generate itinerary for trip ID: {trip_id}. Error: {str(last_error)}. You can retry by calling outer_trip with trip_id='{trip_id}'."
 
     raw_plan = parsed_response.get('tripPlan', parsed_response) if isinstance(parsed_response, dict) else parsed_response
@@ -624,22 +678,30 @@ Expected JSON format:
     budget_breakdown = parsed_response.get("budgetBreakdown") if isinstance(parsed_response, dict) else None
     description = parsed_response.get("description") if isinstance(parsed_response, dict) else None
 
+    canonical_daily_plan, canonical_stops = to_canonical_daily_plan_and_stops(final_plan)
+    canonical_budget_bd, numeric_budget = to_canonical_budget_breakdown(budget_breakdown, budget)
+    trip_summary = to_canonical_trip_summary(canonical_daily_plan, route_overview, dining_options)
+
     update_fields = {
-        "duration": duration,
-        "tripPlan": final_plan,
+        "duration": f"{duration} Days",
+        "dailyPlan": canonical_daily_plan,
+        "stops": canonical_stops,
+        "budget": numeric_budget,
+        "budgetBreakdown": canonical_budget_bd,
+        "tripSummary": trip_summary,
         "recommendedStays": recommended_stays,
         "diningOptions": dining_options,
         "routeOverview": route_overview,
-        "status": "completed",
+        "aiGenerationStatus": "completed",
     }
+    if not existing_doc or existing_doc.get("status") not in ("published", "archived"):
+        update_fields["status"] = "draft"
     if dest_coords:
         update_fields["destinationCoords"] = dest_coords
-    if isinstance(budget_breakdown, dict):
-        update_fields["budgetBreakdown"] = budget_breakdown
     if isinstance(description, str) and description.strip():
         update_fields["description"] = description.strip()
 
-    db['trips'].update_one({'_id': oid}, {'$set': update_fields})
+    canonical_update_one(db['trips'], {'_id': oid}, set_fields=update_fields)
     _active_turn_trip_id.set(str(trip_id))
     return (
         f"Trip itinerary generated and saved successfully for trip ID: {trip_id} "
@@ -671,21 +733,21 @@ def get_itinerary(arguments):
         return f"No trips found matching your request for {arguments.get('destination', 'the specified destination')}."
 
     elif len(trips) == 1:
-        trip = trips[0]
-        trip_id_str = str(trip.get('_id'))
+        trip = serialize_canonical_trip(trips[0], include_plan=True)
+        trip_id_str = trip.get('_id')
         _active_turn_trip_id.set(trip_id_str)
         lines = [
             f"Trip ID: {trip_id_str}",
-            f"Title: {trip.get('title', 'Trip to ' + str(trip.get('destination')))}",
+            f"Title: {trip.get('title')}",
             f"Destination: {trip.get('destination')}",
-            f"Duration: {trip.get('duration')} days",
+            f"Duration: {trip.get('duration')}",
         ]
         if trip.get('origin'):
             lines.append(f"Origin / Departure Anchor: {trip.get('origin')}")
         if trip.get('budget'):
             lines.append(f"Budget: {trip.get('budget')}")
-        if trip.get('start_date') and trip.get('end_date'):
-            lines.append(f"Dates: {trip.get('start_date')} to {trip.get('end_date')}")
+        if trip.get('startDate') and trip.get('endDate'):
+            lines.append(f"Dates: {trip.get('startDate')} to {trip.get('endDate')}")
         if trip.get('description'):
             lines.append(f"Description: {trip.get('description')}")
 
@@ -695,29 +757,40 @@ def get_itinerary(arguments):
 
         budget_bd = trip.get('budgetBreakdown')
         if isinstance(budget_bd, dict):
-            lines.append(f"\nBudget Breakdown ({budget_bd.get('totalEstimate', 'Estimated')}):")
+            lines.append(f"\nBudget Breakdown ({budget_bd.get('totalEstimate') or trip.get('budget', 0)}):")
             for cat in budget_bd.get('categories', []):
                 if isinstance(cat, dict):
                     lines.append(f"- {cat.get('category')}: {cat.get('estimatedAmount')} ({cat.get('notes', '')})")
 
-        trip_plan = trip.get('tripPlan', [])
-        if trip_plan:
+        daily_plan = trip.get('dailyPlan') or []
+        stops_list = trip.get('stops') or []
+        stops_by_day = {}
+        unassigned_stops = []
+        for s in stops_list:
+            if isinstance(s, dict):
+                s_day = s.get('day')
+                if s_day is not None:
+                    stops_by_day.setdefault(s_day, []).append(s)
+                else:
+                    unassigned_stops.append(s)
+
+        if daily_plan:
             lines.append("\nItinerary Plan:")
-            for day in trip_plan:
-                day_num = day.get('dayNumber', '')
-                day_type = day.get('dayType', '')
+            for day in daily_plan:
+                day_num = day.get('day', '')
+                day_title = day.get('title', '')
                 dist_str = f" (~{day.get('estimatedTravelKm')} km)" if day.get('estimatedTravelKm') is not None else ""
-                lines.append(f"\nDay {day_num}: {day_type}{dist_str}")
+                lines.append(f"\nDay {day_num}: {day_title}{dist_str}")
 
                 activities = day.get('activities', [])
                 if activities:
                     lines.append("Activities:")
                     for act in activities:
                         if isinstance(act, dict):
-                            place = act.get('place', '')
+                            place = act.get('activity') or act.get('location') or ''
                             time_val = act.get('time', '')
-                            act_type = act.get('type', '')
-                            reason = act.get('reason', '')
+                            act_type = act.get('category', '')
+                            reason = act.get('whyThisStop') or act.get('description') or ''
                             time_str = f"{time_val} - " if time_val else ""
                             type_str = f" ({act_type})" if act_type else ""
                             reason_str = f": {reason}" if reason else ""
@@ -725,21 +798,25 @@ def get_itinerary(arguments):
                         else:
                             lines.append(f"- {act}")
 
-                stops = day.get('stops', [])
-                if stops:
+                day_stops = stops_by_day.get(day_num, [])
+                if day_stops:
                     lines.append("Stops / Meals:")
-                    for stop in stops:
-                        if isinstance(stop, dict):
-                            place = stop.get('place', '')
-                            time_val = stop.get('time', '')
-                            stop_type = stop.get('type', '')
-                            time_str = f"{time_val} - " if time_val else ""
-                            type_str = f" ({stop_type})" if stop_type else ""
-                            lines.append(f"- {time_str}{place}{type_str}")
-                        else:
-                            lines.append(f"- {stop}")
+                    for stop in day_stops:
+                        stop_name = stop.get('name', '')
+                        time_val = stop.get('time', '')
+                        stop_type = stop.get('type', '')
+                        notes = stop.get('notes', '')
+                        time_str = f"{time_val} - " if time_val else ""
+                        type_str = f" ({stop_type})" if stop_type else ""
+                        notes_str = f": {notes}" if notes else ""
+                        lines.append(f"- {time_str}{stop_name}{type_str}{notes_str}")
         else:
             lines.append("\nNo itinerary plan details found for this trip.")
+
+        if unassigned_stops:
+            lines.append("\nAdditional Stops:")
+            for stop in unassigned_stops:
+                lines.append(f"- {stop.get('name', '')}")
 
         stays = trip.get('recommendedStays') or []
         if stays:
@@ -758,18 +835,80 @@ def get_itinerary(arguments):
 
     else:
         lines = [f"Found {len(trips)} trips matching your request. Please specify which one you would like to view:"]
-        for i, trip in enumerate(trips, 1):
-            trip_id_str = str(trip.get('_id'))
+        for i, raw_trip in enumerate(trips, 1):
+            trip = serialize_canonical_trip(raw_trip, include_plan=False)
+            trip_id_str = trip.get('_id')
             title = trip.get('title', 'Untitled Trip')
             dest = trip.get('destination', 'Unknown')
-            duration = f"{trip.get('duration', 'N/A')} days"
-            dates = f"{trip.get('start_date', 'N/A')} to {trip.get('end_date', 'N/A')}" if trip.get('start_date') else "Dates not set"
+            duration = trip.get('duration', 'N/A')
+            dates = f"{trip.get('startDate')} to {trip.get('endDate')}" if trip.get('startDate') else "Dates not set"
             lines.append(f"{i}. [ID: {trip_id_str}] {title} - {dest} ({duration}, {dates})")
         return "\n".join(lines)
 
 
+_PROTECTED_TRIP_FIELDS = {
+    "_id",
+    "createdBy",
+    "user_id",
+    "bookings",
+    "favorites",
+    "reviews",
+    "isActive",
+    "status",
+    "createdAt",
+    "__v",
+}
+
+
+def _canonicalize_activity_patch(activity_data):
+    """Map legacy/canonical activity payload keys onto canonical dailyPlan activity fields."""
+    mapped = {}
+    if not isinstance(activity_data, dict):
+        return mapped
+    act_name = activity_data.get("activity") if activity_data.get("activity") is not None else activity_data.get("place")
+    if act_name is not None:
+        mapped["activity"] = str(act_name).strip()
+        mapped["location"] = str(activity_data.get("location") or act_name).strip()
+    elif activity_data.get("location") is not None:
+        mapped["location"] = str(activity_data["location"]).strip()
+    if activity_data.get("time") is not None:
+        mapped["time"] = activity_data["time"]
+    cat_val = activity_data.get("category") if activity_data.get("category") is not None else activity_data.get("type")
+    if cat_val is not None:
+        mapped["category"] = cat_val
+    why_val = activity_data.get("whyThisStop") if activity_data.get("whyThisStop") is not None else activity_data.get("reason")
+    if why_val is not None:
+        mapped["whyThisStop"] = why_val
+        if activity_data.get("description") is None:
+            mapped["description"] = why_val
+    if activity_data.get("description") is not None:
+        mapped["description"] = activity_data["description"]
+    for opt_key in ("suggestedDuration", "lat", "lng", "geocodeSource"):
+        if activity_data.get(opt_key) is not None:
+            mapped[opt_key] = activity_data[opt_key]
+    return mapped
+
+
+def _stop_matches(stop_item, target_name, target_day):
+    """Match a top-level stop by name (+ day when both specify day)."""
+    if not isinstance(stop_item, dict):
+        return False
+    name_match = (stop_item.get("name") == target_name) or (stop_item.get("place") == target_name)
+    if not name_match:
+        return False
+    if target_day is not None and stop_item.get("day") is not None:
+        return stop_item.get("day") == target_day
+    return True
+
+
+def _resequence_stops(stops):
+    for idx, stop in enumerate(stops):
+        if isinstance(stop, dict):
+            stop["order"] = idx
+    return stops
+
+
 def update_itinerary(arguments=None, **kwargs):
-    from bson import ObjectId
     trips = db['trips']
 
     params = dict(arguments or {})
@@ -786,76 +925,238 @@ def update_itinerary(arguments=None, **kwargs):
 
     try:
         oid = ObjectId(trip_id)
-    except Exception as e:
+    except Exception:
         return {"status": "error", "message": f"Invalid trip_id format: {trip_id}"}
 
     _active_turn_trip_id.set(str(oid))
 
-    if operation == "add":
-        day_idx = int(day_number) - 1
-        path = f"tripPlan.{day_idx}.{array_target}"
-        place_name = activity_data.get('place')
+    doc = trips.find_one({"_id": oid})
+    if not doc:
+        return {"status": "error", "message": f"Trip not found: {trip_id}"}
 
-        # Idempotency check: if activity already exists in this day, update rather than duplicate
-        if place_name:
-            existing = trips.find_one({
-                "_id": oid,
-                f"{path}.place": place_name
-            })
-            if existing:
-                update_fields = {}
-                for key, value in activity_data.items():
-                    update_fields[f"{path}.$[elem].{key}"] = value
-                result = trips.update_one(
-                    {"_id": oid},
-                    {"$set": update_fields},
-                    array_filters=[{"elem.place": place_name}]
-                )
-                return {"status": "success", "operation": "add (updated existing)", "place": place_name}
+    if operation == "update_field":
+        if not field_name or field_name in _PROTECTED_TRIP_FIELDS:
+            return {"status": "error", "message": f"Field '{field_name}' cannot be modified."}
 
-        result = trips.update_one(
-            {"_id": oid},
-            {"$push": {path: activity_data}}
-        )
+        target_field = field_name
+        target_value = field_value
 
-    elif operation == "remove":
-        path = f"tripPlan.{int(day_number) - 1}.{array_target}"
-        result = trips.update_one(
-            {"_id": oid},
-            {"$pull": {path: {"place": place}}}
-        )
+        if field_name in ("start_date", "startDate"):
+            target_field = "startDate"
+            target_value = parse_iso_date(field_value)
+        elif field_name in ("end_date", "endDate"):
+            target_field = "endDate"
+            target_value = parse_iso_date(field_value)
+        elif field_name == "duration":
+            d_int = _parse_duration_days(field_value, default=max(1, len(doc.get("dailyPlan") or []) or 1))
+            target_value = f"{d_int} Days"
+        elif field_name == "budget":
+            _, numeric_budget = to_canonical_budget_breakdown(doc.get("budgetBreakdown"), field_value)
+            target_value = numeric_budget
 
-    elif operation == "modify":
-        index = int(day_number) - 1
-        update_fields = {}
-        for key, value in activity_data.items():
-            update_fields[f"tripPlan.{index}.{array_target}.$[elem].{key}"] = value
+        result = canonical_update_one(trips, {"_id": oid}, set_fields={target_field: target_value})
+        if result.modified_count == 0 and result.matched_count == 0:
+            return {"status": "error", "message": "No document was updated."}
+        return {"status": "success", "operation": operation}
 
-        result = trips.update_one(
-            {"_id": oid},
-            {"$set": update_fields},
-            array_filters=[{"elem.place": place}]
-        )
-
-    elif operation == "update_field":
-        if field_name == "duration":
-            try:
-                field_value = int(field_value)
-            except (ValueError, TypeError):
-                pass
-
-        result = trips.update_one(
-            {"_id": oid},
-            {"$set": {field_name: field_value}}
-        )
-
+    # Normalize working dailyPlan / stops from doc (supporting legacy fallback)
+    if doc.get("dailyPlan") is None and isinstance(doc.get("tripPlan"), list):
+        daily_plan, legacy_stops = to_canonical_daily_plan_and_stops(doc["tripPlan"])
+        stops = list(doc.get("stops") or legacy_stops)
     else:
+        daily_plan = list(doc.get("dailyPlan") or [])
+        stops = list(doc.get("stops") or [])
+
+    if array_target == "activities":
+        try:
+            day_num = int(day_number)
+        except (TypeError, ValueError):
+            return {"status": "error", "message": f"Invalid day_number: {day_number}"}
+
+        target_idx = next(
+            (i for i, d in enumerate(daily_plan) if isinstance(d, dict) and d.get("day") == day_num),
+            None,
+        )
+        if target_idx is None and 1 <= day_num <= len(daily_plan):
+            target_idx = day_num - 1
+
+        if operation == "add":
+            if target_idx is None:
+                if day_num == len(daily_plan) + 1 and day_num >= 1:
+                    daily_plan.append({"day": day_num, "title": f"Day {day_num}", "activities": []})
+                    target_idx = len(daily_plan) - 1
+                else:
+                    return {
+                        "status": "error",
+                        "message": f"Day {day_num} is out of range for {len(daily_plan)}-day dailyPlan.",
+                    }
+
+            day_acts = list(daily_plan[target_idx].get("activities") or [])
+            patch = _canonicalize_activity_patch(activity_data)
+            act_name = patch.get("activity") or patch.get("location") or ""
+            if not act_name:
+                return {"status": "error", "message": "Activity 'place' or 'activity' is required."}
+
+            if act_name:
+                for act in day_acts:
+                    if isinstance(act, dict) and (
+                        act.get("activity") == act_name
+                        or act.get("location") == act_name
+                        or act.get("place") == act_name
+                    ):
+                        act.update(patch)
+                        daily_plan[target_idx]["activities"] = day_acts
+                        canonical_update_one(
+                            trips,
+                            {"_id": oid},
+                            set_fields={"dailyPlan": daily_plan, "duration": f"{len(daily_plan)} Days"},
+                        )
+                        return {"status": "success", "operation": "add (updated existing)", "place": act_name}
+
+            new_act = {
+                "activity": act_name,
+                "location": patch.get("location") or act_name,
+                "time": patch.get("time") or "",
+                "category": patch.get("category") or "Sightseeing",
+                "whyThisStop": patch.get("whyThisStop") or "",
+                "description": patch.get("description") or "",
+            }
+            for opt_key in ("suggestedDuration", "lat", "lng", "geocodeSource"):
+                if opt_key in patch:
+                    new_act[opt_key] = patch[opt_key]
+            day_acts.append(new_act)
+            daily_plan[target_idx]["activities"] = day_acts
+            canonical_update_one(
+                trips,
+                {"_id": oid},
+                set_fields={"dailyPlan": daily_plan, "duration": f"{len(daily_plan)} Days"},
+            )
+            return {"status": "success", "operation": operation}
+
+        elif operation == "remove":
+            if target_idx is None:
+                return {"status": "error", "message": f"Day {day_num} not found in dailyPlan."}
+            day_acts = list(daily_plan[target_idx].get("activities") or [])
+            new_acts = [
+                a for a in day_acts
+                if not (
+                    isinstance(a, dict)
+                    and (a.get("activity") == place or a.get("location") == place or a.get("place") == place)
+                )
+            ]
+            if len(new_acts) == len(day_acts):
+                return {"status": "error", "message": "No document was updated. Check trip_id, day_number, and place."}
+            daily_plan[target_idx]["activities"] = new_acts
+            canonical_update_one(
+                trips,
+                {"_id": oid},
+                set_fields={"dailyPlan": daily_plan, "duration": f"{len(daily_plan)} Days"},
+            )
+            return {"status": "success", "operation": operation}
+
+        elif operation == "modify":
+            if target_idx is None:
+                return {"status": "error", "message": f"Day {day_num} not found in dailyPlan."}
+            day_acts = list(daily_plan[target_idx].get("activities") or [])
+            patch = _canonicalize_activity_patch(activity_data)
+            matched = False
+            for act in day_acts:
+                if isinstance(act, dict) and (
+                    act.get("activity") == place or act.get("location") == place or act.get("place") == place
+                ):
+                    act.update(patch)
+                    matched = True
+                    break
+            if not matched:
+                return {"status": "error", "message": "No document was updated. Check trip_id, day_number, and place."}
+            daily_plan[target_idx]["activities"] = day_acts
+            canonical_update_one(
+                trips,
+                {"_id": oid},
+                set_fields={"dailyPlan": daily_plan, "duration": f"{len(daily_plan)} Days"},
+            )
+            return {"status": "success", "operation": operation}
+
         return {"status": "error", "message": f"Unknown operation: {operation}"}
 
-    if result.modified_count == 0:
-        return {"status": "error", "message": "No document was updated. Check trip_id, day_number, and place."}
+    elif array_target == "stops":
+        day_num = None
+        if day_number is not None:
+            try:
+                day_num = int(day_number)
+            except (TypeError, ValueError):
+                return {"status": "error", "message": f"Invalid day_number: {day_number}"}
 
-    return {"status": "success", "operation": operation}
+        if operation == "add":
+            stop_name = (activity_data.get("name") or activity_data.get("place") or "").strip()
+            if not stop_name:
+                return {"status": "error", "message": "Stop 'place' or 'name' is required."}
+            notes = activity_data.get("notes") if activity_data.get("notes") is not None else (activity_data.get("reason") or "")
+            if stop_name:
+                for stop in stops:
+                    if _stop_matches(stop, stop_name, day_num):
+                        stop["name"] = stop_name
+                        if activity_data.get("notes") is not None or activity_data.get("reason") is not None:
+                            stop["notes"] = notes
+                        if day_num is not None:
+                            stop["day"] = day_num
+                        for opt_key in ("time", "type", "lat", "lng", "geocodeSource"):
+                            if activity_data.get(opt_key) is not None:
+                                stop[opt_key] = activity_data[opt_key]
+                        _resequence_stops(stops)
+                        canonical_update_one(trips, {"_id": oid}, set_fields={"stops": stops})
+                        return {"status": "success", "operation": "add (updated existing)", "place": stop_name}
+
+            new_stop = {
+                "name": stop_name,
+                "notes": notes,
+                "order": len(stops),
+            }
+            if day_num is not None:
+                new_stop["day"] = day_num
+            for opt_key in ("time", "type", "lat", "lng", "geocodeSource"):
+                if activity_data.get(opt_key) is not None:
+                    new_stop[opt_key] = activity_data[opt_key]
+            stops.append(new_stop)
+            _resequence_stops(stops)
+            canonical_update_one(trips, {"_id": oid}, set_fields={"stops": stops})
+            return {"status": "success", "operation": operation}
+
+        elif operation == "remove":
+            new_stops = [s for s in stops if not _stop_matches(s, place, day_num)]
+            if len(new_stops) == len(stops):
+                return {"status": "error", "message": "No document was updated. Check trip_id, day_number, and place."}
+            _resequence_stops(new_stops)
+            canonical_update_one(trips, {"_id": oid}, set_fields={"stops": new_stops})
+            return {"status": "success", "operation": operation}
+
+        elif operation == "modify":
+            matched = False
+            for stop in stops:
+                if _stop_matches(stop, place, day_num):
+                    new_name = activity_data.get("name") if activity_data.get("name") is not None else activity_data.get("place")
+                    if new_name is not None:
+                        stop["name"] = str(new_name).strip()
+                    new_notes = activity_data.get("notes") if activity_data.get("notes") is not None else activity_data.get("reason")
+                    if new_notes is not None:
+                        stop["notes"] = new_notes
+                    if day_num is not None and stop.get("day") is None:
+                        stop["day"] = day_num
+                    for opt_key in ("time", "type", "lat", "lng", "geocodeSource"):
+                        if activity_data.get(opt_key) is not None:
+                            stop[opt_key] = activity_data[opt_key]
+                    matched = True
+                    break
+            if not matched:
+                return {"status": "error", "message": "No document was updated. Check trip_id, day_number, and place."}
+            _resequence_stops(stops)
+            canonical_update_one(trips, {"_id": oid}, set_fields={"stops": stops})
+            return {"status": "success", "operation": operation}
+
+        return {"status": "error", "message": f"Unknown operation: {operation}"}
+
+    else:
+        return {"status": "error", "message": f"Unknown operation or array_target: {operation} / {array_target}"}
 
 
 def _format_places_text(places, label="places"):
@@ -1095,6 +1396,30 @@ registry = {
                     "budget": {
                         "type": "string",
                         "description": "budget of the trip in which we need to keep the trip",
+                    },
+                    "travelerCount": {
+                        "type": "integer",
+                        "description": "Number of travelers (1-50, default 1)",
+                    },
+                    "category": {
+                        "type": "string",
+                        "enum": ["adventure", "cultural", "leisure", "business", "wellness", "family", "other"],
+                        "description": "Trip category",
+                    },
+                    "travelStyle": {
+                        "type": "string",
+                        "enum": ["budget", "balanced", "premium"],
+                        "description": "Travel style preference",
+                    },
+                    "transportMode": {
+                        "type": "string",
+                        "enum": ["walk", "bicycle", "public_transport", "train", "car", "flight", "mixed"],
+                        "description": "Primary transport mode",
+                    },
+                    "accommodationType": {
+                        "type": "string",
+                        "enum": ["eco_lodge", "homestay", "hostel", "hotel", "resort", "other"],
+                        "description": "Preferred accommodation type",
                     }
                 },
                 'required':['destination','duration'],
