@@ -326,9 +326,14 @@ def _build_stay_hubs(day_clusters, destination, stay_shift_km=25.0):
         hotels = []
         if isinstance(hotels_raw, list):
             for h in hotels_raw[:3]:
+                if not isinstance(h, dict):
+                    continue
+                h_name = str(h.get("name") or "").strip()
+                if not h_name:
+                    continue
                 hloc = h.get("location") or {}
                 hotels.append({
-                    "name": h.get("name"),
+                    "name": h_name,
                     "rating": h.get("rating"),
                     "priceLevel": h.get("price_level"),
                     "address": h.get("address"),
@@ -943,6 +948,27 @@ _PROTECTED_TRIP_FIELDS = {
     "__v",
 }
 
+_EDITABLE_TRIP_FIELDS = {
+    "title",
+    "destination",
+    "origin",
+    "startDate",
+    "endDate",
+    "duration",
+    "budget",
+    "travelerCount",
+    "category",
+    "travelStyle",
+    "transportMode",
+    "accommodationType",
+    "description",
+}
+
+_FIELD_ALIASES = {
+    "start_date": "startDate",
+    "end_date": "endDate",
+}
+
 
 def _canonicalize_activity_patch(activity_data):
     """Map legacy/canonical activity payload keys onto canonical dailyPlan activity fields."""
@@ -1032,24 +1058,38 @@ def update_itinerary(arguments=None, **kwargs):
     )
 
     if operation == "update_field":
-        if not field_name or field_name in _PROTECTED_TRIP_FIELDS:
+        if not isinstance(field_name, str) or not field_name.strip():
+            return {"status": "error", "message": "Field name must be a non-empty string."}
+
+        if (
+            "." in field_name
+            or "$" in field_name
+            or any(ch.isspace() for ch in field_name)
+            or field_name.startswith("_")
+        ):
             return {"status": "error", "message": f"Field '{field_name}' cannot be modified."}
 
-        target_field = field_name
+        root_field = field_name.split(".")[0]
+        normalized_field = _FIELD_ALIASES.get(field_name, field_name)
+        if root_field in _PROTECTED_TRIP_FIELDS or normalized_field not in _EDITABLE_TRIP_FIELDS:
+            return {"status": "error", "message": f"Field '{field_name}' cannot be modified."}
+
+        target_field = normalized_field
         target_value = field_value
 
-        if field_name in ("start_date", "startDate"):
-            target_field = "startDate"
+        if normalized_field in ("startDate", "endDate"):
             target_value = parse_iso_date(field_value)
-        elif field_name in ("end_date", "endDate"):
-            target_field = "endDate"
-            target_value = parse_iso_date(field_value)
-        elif field_name == "duration":
+        elif normalized_field == "duration":
             d_int = _parse_duration_days(field_value, default=max(1, len(doc.get("dailyPlan") or []) or 1))
             target_value = f"{d_int} Days"
-        elif field_name == "budget":
+        elif normalized_field == "budget":
             _, numeric_budget = to_canonical_budget_breakdown(doc.get("budgetBreakdown"), field_value)
             target_value = numeric_budget
+        elif normalized_field == "travelerCount":
+            try:
+                target_value = max(1, min(int(field_value), 50))
+            except (TypeError, ValueError):
+                return {"status": "error", "message": "Invalid travelerCount value."}
 
         result = canonical_update_one(trips, write_filter, set_fields={target_field: target_value})
         if result.modified_count == 0 and result.matched_count == 0:

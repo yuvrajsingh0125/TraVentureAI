@@ -47,7 +47,7 @@ def save_session(session: SessionModel, auth: AuthContext = Depends(get_current_
         raise HTTPException(status_code=400, detail="Session id cannot be empty")
 
     existing = sessions_collection.find_one({"id": session.id}, {"_id": 0, "userId": 1})
-    if existing and existing.get("userId") and existing.get("userId") != auth.user_id:
+    if existing and existing.get("userId") != auth.user_id:
         raise HTTPException(status_code=403, detail="Permission denied")
 
     payload = session.model_dump()

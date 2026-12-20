@@ -95,7 +95,7 @@ def update_trip_plan(
                     entry[opt_key] = s_dict[opt_key]
             canonical_stops.append(entry)
         set_fields["stops"] = canonical_stops
-    elif extracted_stops:
+    elif payload.tripPlan is not None:
         set_fields["stops"] = extracted_stops
 
     result = canonical_update_one(itineraries_collection, {"_id": oid}, set_fields=set_fields)
