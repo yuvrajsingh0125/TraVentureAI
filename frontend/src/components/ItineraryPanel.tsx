@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { 
   Calendar, 
   MapPin, 
@@ -201,13 +201,6 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
   const [isSavingPlan, setIsSavingPlan] = useState<boolean>(false);
   const [planEditError, setPlanEditError] = useState<string | null>(null);
   const [diningDayFilter, setDiningDayFilter] = useState<number | null>(null);
-
-  useEffect(() => {
-    setEditingItem(null);
-    setPlanEditError(null);
-    setDiningDayFilter(null);
-    setViewMode('timeline');
-  }, [activeTripId]);
 
   const applyPlanChange = async (nextPlan: DayPlan[]): Promise<boolean> => {
     if (!activeTrip || !onUpdateTripPlan) return false;
@@ -631,7 +624,7 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                 </div>
               }
             >
-              <MapCanvas trip={activeTrip} />
+              <MapCanvas key={activeTrip._id} trip={activeTrip} />
             </Suspense>
           </div>
         ) : (

@@ -92,7 +92,9 @@ export const App: React.FC = () => {
   const activeSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
   const messages = activeSession?.messages || [];
   const activeSessionIdRef = useRef<string>(activeSessionId);
-  activeSessionIdRef.current = activeSessionId;
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
 
   // Persist sessions to localStorage
   useEffect(() => {
@@ -595,6 +597,7 @@ export const App: React.FC = () => {
               }`}
             >
               <ItineraryPanel
+                key={activeTripId ?? 'none'}
                 trips={trips}
                 activeTrip={activeTrip}
                 activeTripId={activeTripId}
