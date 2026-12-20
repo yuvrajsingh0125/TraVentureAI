@@ -416,9 +416,114 @@ class TestAgentCanonicalMutations(unittest.TestCase):
                 self.assertEqual(len(state["stops"]), 1)
                 self.assertEqual(state["stops"][0]["order"], 0)
                 self.assertGreaterEqual(state["__v"], 4)
+
+                # Dot-path bypasses, operator keys, whitespace, and non-allowlisted fields rejected
+                for bad_field in (
+                    "bookings.0.status",
+                    "dailyPlan.99",
+                    "$set",
+                    "createdBy.id",
+                    "_id",
+                    "foo bar",
+                    "aiGenerationStatus",
+                    "recommendedStays",
+                    "unknownField",
+                ):
+                    bad_res = ai_agent.update_itinerary({
+                        "trip_id": str(oid),
+                        "operation": "update_field",
+                        "field_name": bad_field,
+                        "field_value": "bad",
+                    })
+                    self.assertEqual(bad_res["status"], "error", f"Expected error for {bad_field}")
+
+                # Allowlisted editable field succeeds
+                ok_res = ai_agent.update_itinerary({
+                    "trip_id": str(oid),
+                    "operation": "update_field",
+                    "field_name": "title",
+                    "field_value": "Renamed Jaipur Trip",
+                })
+                self.assertEqual(ok_res["status"], "success")
+                self.assertEqual(state["title"], "Renamed Jaipur Trip")
         finally:
             ai_agent.reset_active_auth_context(auth_token)
             ai_agent._active_turn_trip_id.reset(token)
+
+    def test_build_stay_hubs_filters_blank_hotel_names(self):
+        import ai_agent
+
+        day_clusters = [
+            {"dayNumber": 1, "hubArea": "Jaipur", "centroid": {"lat": 26.91, "lng": 75.81}},
+            {"dayNumber": 2, "hubArea": "Jaipur", "centroid": {"lat": 26.92, "lng": 75.82}},
+        ]
+        mock_hotels = [
+            {"name": None, "location": {"latitude": 26.91, "longitude": 75.81}},
+            {"name": "   ", "location": {"latitude": 26.91, "longitude": 75.81}},
+            {"name": "Heritage Haveli", "location": {"latitude": 26.915, "longitude": 75.815}, "rating": 4.6},
+        ]
+        with patch("ai_agent.search_places", return_value=mock_hotels):
+            hubs = ai_agent._build_stay_hubs(day_clusters, "Jaipur")
+        self.assertEqual(len(hubs), 1)
+        self.assertEqual([h["name"] for h in hubs[0]["hotels"]], ["Heritage Haveli"])
+
+    def test_patch_trip_plan_with_legacy_trip_plan_clears_stale_stops(self):
+        from fastapi.testclient import TestClient
+        import config
+        from backend.main import app
+
+        owner_oid = ObjectId()
+        trip_oid = ObjectId()
+        trip_doc = {
+            "_id": trip_oid,
+            "createdBy": owner_oid,
+            "title": "Stops Clear Test",
+            "destination": "Jaipur",
+            "duration": "1 Days",
+            "status": "draft",
+            "isActive": True,
+            "dailyPlan": [{"day": 1, "title": "Day 1", "activities": []}],
+            "stops": [{"name": "Old Stop", "notes": "", "order": 0, "day": 1}],
+            "__v": 0,
+        }
+
+        class FakeTrips:
+            def find_one(self, q):
+                return dict(trip_doc) if q.get("_id") == trip_oid else None
+
+            def update_one(self, q, u, **kwargs):
+                for k, v in (u.get("$set") or {}).items():
+                    trip_doc[k] = v
+                for k, v in (u.get("$inc") or {}).items():
+                    trip_doc[k] = trip_doc.get(k, 0) + v
+                return MagicMock(matched_count=1, modified_count=1)
+
+        client = TestClient(app)
+        with (
+            patch.object(config, "INTERNAL_SERVICE_SECRET", "test-clear-stops-secret"),
+            patch("backend.routers.trips.itineraries_collection", FakeTrips()),
+        ):
+            res = client.patch(
+                f"/api/trips/{trip_oid}/plan",
+                json={
+                    "tripPlan": [
+                        {
+                            "dayNumber": 1,
+                            "dayType": "Day 1",
+                            "activities": [{"place": "City Palace"}],
+                            "stops": [],
+                        }
+                    ]
+                },
+                headers={
+                    "X-Internal-Secret": "test-clear-stops-secret",
+                    "X-User-Id": str(owner_oid),
+                    "X-User-Role": "user",
+                },
+            )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["stops"], [])
+        self.assertEqual(trip_doc["stops"], [])
 
 
 if __name__ == "__main__":

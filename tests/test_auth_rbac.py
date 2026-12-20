@@ -407,6 +407,15 @@ class TestAuthAndRBAC(unittest.TestCase):
             )
             self.assertEqual(overwrite_b.status_code, 403)
 
+            # Unowned legacy session (userId: None) must also return 403 instead of DuplicateKeyError
+            self.fake_sessions.insert_one({"id": "sess-legacy-unowned", "userId": None, "title": "Legacy", "messages": []})
+            legacy_res = self.client.post(
+                "/api/sessions",
+                json={"id": "sess-legacy-unowned", "title": "Takeover", "messages": []},
+                headers=headers_a,
+            )
+            self.assertEqual(legacy_res.status_code, 403)
+
     def test_rbac_policy_matrix_helpers(self):
         draft_owned_by_user = {"createdBy": ObjectId(self.user_a), "status": "draft", "isActive": True}
         published_owned_by_user = {"createdBy": ObjectId(self.user_a), "status": "published", "isActive": True}
