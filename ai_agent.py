@@ -8,6 +8,12 @@ import re
 import time
 import requests
 from bson import ObjectId
+from backend.auth import (
+    AuthContext,
+    can_read_trip,
+    can_write_trip,
+    scoped_trip_filter,
+)
 from backend.canonical_mapper import (
     parse_iso_date,
     serialize_canonical_trip,
@@ -21,6 +27,24 @@ from providers.maps import search_places, search_nearby, compute_route, fetch_pl
 
 _active_user_location = contextvars.ContextVar("_active_user_location", default=None)
 _active_turn_trip_id = contextvars.ContextVar("_active_turn_trip_id", default=None)
+_active_auth_context: contextvars.ContextVar[AuthContext | None] = contextvars.ContextVar(
+    "_active_auth_context", default=None
+)
+
+
+def set_active_auth_context(auth: AuthContext | None):
+    """Store request-scoped authenticated identity cleanly across tool turns."""
+    return _active_auth_context.set(auth)
+
+
+def get_active_auth_context() -> AuthContext | None:
+    """Return the authenticated caller context for the current chat turn, if any."""
+    return _active_auth_context.get()
+
+
+def reset_active_auth_context(token):
+    """Restore previous auth ContextVar token after chat turn completion."""
+    _active_auth_context.reset(token)
 
 
 def set_active_user_location(location):
@@ -430,16 +454,27 @@ def _build_route_overview(day_clusters, anchor, origin_label, destination):
 
 
 def outer_trip(arguments):
+    auth = get_active_auth_context()
+    if auth is None or not ObjectId.is_valid(auth.user_id):
+        return "Authentication required to create or regenerate a trip."
+
     trip_id = arguments.get('trip_id')
     if trip_id:
-        # Retry case: reset generation status and retry itinerary generation directly
-        if isinstance(trip_id, str) and ObjectId.is_valid(trip_id):
-            canonical_update_one(
-                itineraries_collection,
-                {'_id': ObjectId(trip_id)},
-                set_fields={'aiGenerationStatus': 'planning'},
-            )
-        return generate_itinerary(trip_id, arguments)
+        tid_str = str(trip_id).strip()
+        if not ObjectId.is_valid(tid_str):
+            return f"Invalid trip_id format: '{trip_id}'."
+        oid = ObjectId(tid_str)
+        existing_doc = itineraries_collection.find_one({'_id': oid})
+        if not existing_doc:
+            return f"Trip not found: {trip_id}"
+        if not can_write_trip(existing_doc, auth):
+            return "Permission denied: you do not have write access to this trip."
+        canonical_update_one(
+            itineraries_collection,
+            {'_id': oid},
+            set_fields={'aiGenerationStatus': 'planning'},
+        )
+        return generate_itinerary(tid_str, arguments)
 
     duration_int = _parse_duration_days(arguments.get('duration'), default=3)
     destination = arguments.get('destination')
@@ -459,7 +494,7 @@ def outer_trip(arguments):
     accom_val = str(arguments.get('accommodationType') or '').strip().lower()
 
     doc = {
-        'user_id': arguments.get('user_id', 'default'),
+        'createdBy': ObjectId(auth.user_id),
         'title': title,
         'destination': destination,
         'origin': arguments.get('origin'),
@@ -475,11 +510,10 @@ def outer_trip(arguments):
         'accommodationType': accom_val if accom_val in valid_accom else 'hotel',
         'status': 'draft',
         'aiGenerationStatus': 'planning',
+        'isActive': True,
         'dailyPlan': [],
         'stops': [],
     }
-    if arguments.get('createdBy') is not None:
-        doc['createdBy'] = arguments['createdBy']
 
     prepared_doc = prepare_canonical_insert(doc)
     result = itineraries_collection.insert_one(prepared_doc)
@@ -490,6 +524,10 @@ def outer_trip(arguments):
 
 
 def generate_itinerary(trip_id, arguments):
+    auth = get_active_auth_context()
+    if auth is None or not ObjectId.is_valid(auth.user_id):
+        return "Authentication required to generate an itinerary."
+
     oid = ObjectId(trip_id) if isinstance(trip_id, str) and ObjectId.is_valid(trip_id) else trip_id
     _active_turn_trip_id.set(str(trip_id))
 
@@ -500,6 +538,8 @@ def generate_itinerary(trip_id, arguments):
 
     existing_doc = itineraries_collection.find_one({'_id': oid})
     if existing_doc:
+        if not can_write_trip(existing_doc, auth):
+            return "Permission denied: you do not have write access to this trip."
         destination = destination or existing_doc.get('destination')
         raw_duration = raw_duration or existing_doc.get('duration')
         origin = origin or existing_doc.get('origin')
@@ -709,6 +749,10 @@ Expected JSON format:
     )
 
 def get_itinerary(arguments):
+    auth = get_active_auth_context()
+    if auth is None or not ObjectId.is_valid(auth.user_id):
+        return "Authentication required to retrieve trips."
+
     arguments = arguments or {}
     trip_id_arg = arguments.get("trip_id")
     query = {}
@@ -726,8 +770,14 @@ def get_itinerary(arguments):
                 else:
                     query[key] = value
 
+    scope_filter = scoped_trip_filter(auth)
+    if scope_filter:
+        query = {"$and": [query, scope_filter]} if query else dict(scope_filter)
+
     print(f"[LOG-get_itinerary] Query: {query}")
     trips = list(itineraries_collection.find(query))
+    if trip_id_arg and trips and not can_read_trip(trips[0], auth):
+        return "Permission denied: you do not have access to this trip."
 
     if len(trips) == 0:
         return f"No trips found matching your request for {arguments.get('destination', 'the specified destination')}."
@@ -909,6 +959,10 @@ def _resequence_stops(stops):
 
 
 def update_itinerary(arguments=None, **kwargs):
+    auth = get_active_auth_context()
+    if auth is None or not ObjectId.is_valid(auth.user_id):
+        return {"status": "error", "message": "Authentication required."}
+
     trips = itineraries_collection
 
     params = dict(arguments or {})
@@ -934,6 +988,15 @@ def update_itinerary(arguments=None, **kwargs):
     if not doc:
         return {"status": "error", "message": f"Trip not found: {trip_id}"}
 
+    if not can_write_trip(doc, auth):
+        return {"status": "error", "message": "Permission denied: you do not have write access to this trip."}
+
+    write_filter = (
+        {"_id": oid}
+        if auth.role in ("admin", "superadmin")
+        else {"_id": oid, "createdBy": ObjectId(auth.user_id)}
+    )
+
     if operation == "update_field":
         if not field_name or field_name in _PROTECTED_TRIP_FIELDS:
             return {"status": "error", "message": f"Field '{field_name}' cannot be modified."}
@@ -954,7 +1017,7 @@ def update_itinerary(arguments=None, **kwargs):
             _, numeric_budget = to_canonical_budget_breakdown(doc.get("budgetBreakdown"), field_value)
             target_value = numeric_budget
 
-        result = canonical_update_one(trips, {"_id": oid}, set_fields={target_field: target_value})
+        result = canonical_update_one(trips, write_filter, set_fields={target_field: target_value})
         if result.modified_count == 0 and result.matched_count == 0:
             return {"status": "error", "message": "No document was updated."}
         return {"status": "success", "operation": operation}
@@ -1008,7 +1071,7 @@ def update_itinerary(arguments=None, **kwargs):
                         daily_plan[target_idx]["activities"] = day_acts
                         canonical_update_one(
                             trips,
-                            {"_id": oid},
+                            write_filter,
                             set_fields={"dailyPlan": daily_plan, "duration": f"{len(daily_plan)} Days"},
                         )
                         return {"status": "success", "operation": "add (updated existing)", "place": act_name}
@@ -1028,7 +1091,7 @@ def update_itinerary(arguments=None, **kwargs):
             daily_plan[target_idx]["activities"] = day_acts
             canonical_update_one(
                 trips,
-                {"_id": oid},
+                write_filter,
                 set_fields={"dailyPlan": daily_plan, "duration": f"{len(daily_plan)} Days"},
             )
             return {"status": "success", "operation": operation}
@@ -1049,7 +1112,7 @@ def update_itinerary(arguments=None, **kwargs):
             daily_plan[target_idx]["activities"] = new_acts
             canonical_update_one(
                 trips,
-                {"_id": oid},
+                write_filter,
                 set_fields={"dailyPlan": daily_plan, "duration": f"{len(daily_plan)} Days"},
             )
             return {"status": "success", "operation": operation}
@@ -1072,7 +1135,7 @@ def update_itinerary(arguments=None, **kwargs):
             daily_plan[target_idx]["activities"] = day_acts
             canonical_update_one(
                 trips,
-                {"_id": oid},
+                write_filter,
                 set_fields={"dailyPlan": daily_plan, "duration": f"{len(daily_plan)} Days"},
             )
             return {"status": "success", "operation": operation}
@@ -1104,7 +1167,7 @@ def update_itinerary(arguments=None, **kwargs):
                             if activity_data.get(opt_key) is not None:
                                 stop[opt_key] = activity_data[opt_key]
                         _resequence_stops(stops)
-                        canonical_update_one(trips, {"_id": oid}, set_fields={"stops": stops})
+                        canonical_update_one(trips, write_filter, set_fields={"stops": stops})
                         return {"status": "success", "operation": "add (updated existing)", "place": stop_name}
 
             new_stop = {
@@ -1119,7 +1182,7 @@ def update_itinerary(arguments=None, **kwargs):
                     new_stop[opt_key] = activity_data[opt_key]
             stops.append(new_stop)
             _resequence_stops(stops)
-            canonical_update_one(trips, {"_id": oid}, set_fields={"stops": stops})
+            canonical_update_one(trips, write_filter, set_fields={"stops": stops})
             return {"status": "success", "operation": operation}
 
         elif operation == "remove":
@@ -1127,7 +1190,7 @@ def update_itinerary(arguments=None, **kwargs):
             if len(new_stops) == len(stops):
                 return {"status": "error", "message": "No document was updated. Check trip_id, day_number, and place."}
             _resequence_stops(new_stops)
-            canonical_update_one(trips, {"_id": oid}, set_fields={"stops": new_stops})
+            canonical_update_one(trips, write_filter, set_fields={"stops": new_stops})
             return {"status": "success", "operation": operation}
 
         elif operation == "modify":
@@ -1150,7 +1213,7 @@ def update_itinerary(arguments=None, **kwargs):
             if not matched:
                 return {"status": "error", "message": "No document was updated. Check trip_id, day_number, and place."}
             _resequence_stops(stops)
-            canonical_update_one(trips, {"_id": oid}, set_fields={"stops": stops})
+            canonical_update_one(trips, write_filter, set_fields={"stops": stops})
             return {"status": "success", "operation": operation}
 
         return {"status": "error", "message": f"Unknown operation: {operation}"}
