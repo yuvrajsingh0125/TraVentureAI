@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { 
   Calendar, 
   MapPin, 
@@ -201,13 +201,6 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
   const [isSavingPlan, setIsSavingPlan] = useState<boolean>(false);
   const [planEditError, setPlanEditError] = useState<string | null>(null);
   const [diningDayFilter, setDiningDayFilter] = useState<number | null>(null);
-
-  useEffect(() => {
-    setEditingItem(null);
-    setPlanEditError(null);
-    setDiningDayFilter(null);
-    setViewMode('timeline');
-  }, [activeTripId]);
 
   const applyPlanChange = async (nextPlan: DayPlan[]): Promise<boolean> => {
     if (!activeTrip || !onUpdateTripPlan) return false;
@@ -631,7 +624,7 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                 </div>
               }
             >
-              <MapCanvas trip={activeTrip} />
+              <MapCanvas key={activeTrip._id} trip={activeTrip} />
             </Suspense>
           </div>
         ) : (
@@ -756,7 +749,8 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                 <div className="h-2 w-full rounded-full overflow-hidden bg-stone-100 flex">
                   {activeTrip.budgetBreakdown.categories.map((cat, idx) => {
                     const barColors = ['bg-amber-500', 'bg-stone-700', 'bg-teal-500', 'bg-indigo-500', 'bg-stone-400'];
-                    const pct = Math.max(4, Number(cat.percentage || 20));
+                    const parsedPct = parseFloat(String(cat.percentage ?? 20));
+                    const pct = Math.max(4, Number.isFinite(parsedPct) ? parsedPct : 20);
                     return (
                       <div
                         key={cat.category}
