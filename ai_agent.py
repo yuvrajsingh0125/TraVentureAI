@@ -9,6 +9,7 @@ import re
 import time
 import requests
 from bson import ObjectId
+from backend.auth import AuthContext, is_trip_owner
 from databases import trips_collection
 from providers.maps import search_places, search_nearby, compute_route, fetch_place_details
 
@@ -16,6 +17,24 @@ logger = logging.getLogger(__name__)
 
 _active_user_location = contextvars.ContextVar("_active_user_location", default=None)
 _active_turn_trip_id = contextvars.ContextVar("_active_turn_trip_id", default=None)
+_active_auth_context: contextvars.ContextVar[AuthContext | None] = contextvars.ContextVar(
+    "_active_auth_context", default=None
+)
+
+
+def set_active_auth_context(auth: AuthContext | None):
+    """Store request-scoped authenticated identity across tool turns."""
+    return _active_auth_context.set(auth)
+
+
+def get_active_auth_context() -> AuthContext | None:
+    """Return the authenticated caller context for the current chat turn, if any."""
+    return _active_auth_context.get()
+
+
+def reset_active_auth_context(token):
+    """Restore previous auth ContextVar token after chat turn completion."""
+    _active_auth_context.reset(token)
 
 
 def set_active_user_location(location):
@@ -432,18 +451,40 @@ def _build_route_overview(day_clusters, anchor, origin_label, destination):
 
 
 def outer_trip(arguments):
+    auth = get_active_auth_context()
+    if auth is None or not ObjectId.is_valid(auth.user_id):
+        return "Authentication required to create or regenerate a trip."
+
+    arguments = arguments or {}
     trip_id = arguments.get('trip_id')
     if trip_id:
-        # Retry case: skip trip creation and retry itinerary generation directly
-        return generate_itinerary(trip_id, arguments)
+        tid_str = str(trip_id).strip()
+        if not ObjectId.is_valid(tid_str):
+            return f"Invalid trip_id format: '{trip_id}'."
+        existing_doc = trips_collection.find_one({'_id': ObjectId(tid_str)})
+        if not existing_doc:
+            return f"Trip not found: {trip_id}"
+        if not is_trip_owner(existing_doc, auth):
+            return "Permission denied: you do not have write access to this trip."
+        return generate_itinerary(tid_str, arguments)
 
-    arguments['user_id'] = 'default'
-    arguments['duration'] = _parse_duration_days(arguments.get('duration'), default=3)
-    arguments['status'] = 'planning'
-    arguments['created_at'] = datetime.datetime.now()
-    arguments['tripPlan'] = []
+    duration_int = _parse_duration_days(arguments.get('duration'), default=3)
+    destination = arguments.get('destination')
+    title = (arguments.get('title') or '').strip() or f"{duration_int}-Day {destination or 'Custom'} Trip"
+    doc = {
+        'user_id': auth.user_id,
+        'title': title,
+        'destination': destination,
+        'duration': duration_int,
+        'status': 'planning',
+        'created_at': datetime.datetime.now(datetime.timezone.utc),
+        'tripPlan': [],
+    }
+    for opt_key in ('origin', 'budget', 'start_date', 'end_date', 'description'):
+        if arguments.get(opt_key) is not None:
+            doc[opt_key] = arguments.get(opt_key)
 
-    result = trips_collection.insert_one(arguments)
+    result = trips_collection.insert_one(doc)
     trip_id = str(result.inserted_id)
     _active_turn_trip_id.set(trip_id)
 
@@ -451,16 +492,23 @@ def outer_trip(arguments):
 
 
 def generate_itinerary(trip_id, arguments):
+    auth = get_active_auth_context()
+    if auth is None or not ObjectId.is_valid(auth.user_id):
+        return "Authentication required to generate an itinerary."
+
     oid = ObjectId(trip_id) if isinstance(trip_id, str) and ObjectId.is_valid(trip_id) else trip_id
     _active_turn_trip_id.set(str(trip_id))
 
+    arguments = arguments or {}
     destination = arguments.get('destination')
     raw_duration = arguments.get('duration')
     budget = arguments.get('budget', 'No budget specified')
     origin = arguments.get('origin')
 
-    existing_doc = trips_collection.find_one({'_id': oid}) if (not destination or not raw_duration or not origin) else None
+    existing_doc = trips_collection.find_one({'_id': oid})
     if existing_doc:
+        if not is_trip_owner(existing_doc, auth):
+            return "Permission denied: you do not have write access to this trip."
         destination = destination or existing_doc.get('destination')
         raw_duration = raw_duration or existing_doc.get('duration')
         origin = origin or existing_doc.get('origin')
@@ -667,7 +715,7 @@ Expected JSON format:
     if isinstance(description, str) and description.strip():
         update_fields["description"] = description.strip()
 
-    trips_collection.update_one({'_id': oid}, {'$set': update_fields})
+    trips_collection.update_one({'_id': oid, 'user_id': auth.user_id}, {'$set': update_fields})
     _active_turn_trip_id.set(str(trip_id))
     return (
         f"Trip itinerary generated and saved successfully for trip ID: {trip_id} "
@@ -675,9 +723,13 @@ Expected JSON format:
     )
 
 def get_itinerary(arguments):
+    auth = get_active_auth_context()
+    if auth is None or not ObjectId.is_valid(auth.user_id):
+        return "Authentication required to retrieve trips."
+
     arguments = arguments or {}
     trip_id_arg = arguments.get("trip_id")
-    query = {}
+    query = {"user_id": auth.user_id}
 
     if trip_id_arg:
         tid_str = str(trip_id_arg).strip()
@@ -685,15 +737,17 @@ def get_itinerary(arguments):
             return f"Invalid trip_id format: '{tid_str}'."
         query["_id"] = ObjectId(tid_str)
     else:
-        for key, value in arguments.items():
+        for key in ("destination", "title"):
+            value = arguments.get(key)
             if value is not None and value != "":
                 if isinstance(value, str):
-                    query[key] = {"$regex": f"{value}", "$options": "i"}
+                    query[key] = {"$regex": f"{re.escape(value)}", "$options": "i"}
                 else:
                     query[key] = value
 
-    print(f"[LOG-get_itinerary] Query: {query}")
     trips = list(trips_collection.find(query))
+    if trip_id_arg and trips and not is_trip_owner(trips[0], auth):
+        return "Permission denied: you do not have access to this trip."
 
     if len(trips) == 0:
         return f"No trips found matching your request for {arguments.get('destination', 'the specified destination')}."
@@ -809,6 +863,10 @@ _EDITABLE_TRIP_FIELDS = {
 
 
 def update_itinerary(arguments=None, **kwargs):
+    auth = get_active_auth_context()
+    if auth is None or not ObjectId.is_valid(auth.user_id):
+        return {"status": "error", "message": "Authentication required."}
+
     trips = trips_collection
 
     params = dict(arguments or {})
@@ -832,6 +890,10 @@ def update_itinerary(arguments=None, **kwargs):
     doc = trips.find_one({"_id": oid})
     if not doc:
         return {"status": "error", "message": f"Trip not found: {trip_id}"}
+    if not is_trip_owner(doc, auth):
+        return {"status": "error", "message": "Permission denied: you do not have write access to this trip."}
+
+    write_filter = {"_id": oid, "user_id": auth.user_id}
 
     if operation in ("add", "remove", "modify"):
         if array_target not in ("activities", "stops"):
@@ -853,6 +915,7 @@ def update_itinerary(arguments=None, **kwargs):
         if place_name:
             existing = trips.find_one({
                 "_id": oid,
+                "user_id": auth.user_id,
                 f"{path}.place": place_name
             })
             if existing:
@@ -860,21 +923,21 @@ def update_itinerary(arguments=None, **kwargs):
                 for key, value in activity_data.items():
                     update_fields[f"{path}.$[elem].{key}"] = value
                 result = trips.update_one(
-                    {"_id": oid},
+                    write_filter,
                     {"$set": update_fields},
                     array_filters=[{"elem.place": place_name}]
                 )
                 return {"status": "success", "operation": "add (updated existing)", "place": place_name}
 
         result = trips.update_one(
-            {"_id": oid},
+            write_filter,
             {"$push": {path: activity_data}}
         )
 
     elif operation == "remove":
         path = f"tripPlan.{int(day_number) - 1}.{array_target}"
         result = trips.update_one(
-            {"_id": oid},
+            write_filter,
             {"$pull": {path: {"place": place}}}
         )
 
@@ -885,7 +948,7 @@ def update_itinerary(arguments=None, **kwargs):
             update_fields[f"tripPlan.{index}.{array_target}.$[elem].{key}"] = value
 
         result = trips.update_one(
-            {"_id": oid},
+            write_filter,
             {"$set": update_fields},
             array_filters=[{"elem.place": place}]
         )
@@ -903,7 +966,7 @@ def update_itinerary(arguments=None, **kwargs):
                 pass
 
         result = trips.update_one(
-            {"_id": oid},
+            write_filter,
             {"$set": {field_name: field_value}}
         )
 
