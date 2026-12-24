@@ -35,6 +35,16 @@ OPENWEATHER_API_KEY = os.getenv("OPENWEATHER_API_KEY")
 
 # Auth & CORS settings
 JWT_SECRET = os.getenv("JWT_SECRET", "")
+try:
+    JWT_ACCESS_EXPIRES_MINUTES = max(1, int(os.getenv("JWT_ACCESS_EXPIRES_MINUTES", "15")))
+except ValueError:
+    JWT_ACCESS_EXPIRES_MINUTES = 15
+try:
+    JWT_REFRESH_EXPIRES_DAYS = max(1, int(os.getenv("JWT_REFRESH_EXPIRES_DAYS", "7")))
+except ValueError:
+    JWT_REFRESH_EXPIRES_DAYS = 7
+AUTH_COOKIE_NAME = os.getenv("AUTH_COOKIE_NAME", "traventure_refresh_token")
+AUTH_COOKIE_SECURE = os.getenv("AUTH_COOKIE_SECURE", "false").strip().lower() in ("1", "true", "yes")
 ALLOWED_ORIGINS = [
     origin.strip()
     for origin in os.getenv(

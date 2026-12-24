@@ -20,3 +20,5 @@ db = (
 trips_collection = db["trips"]
 sessions_collection = db["sessions"]
 geocode_cache_collection = db["geocode_cache"]
+users_collection = db["users"]
+refresh_tokens_collection = db["refresh_tokens"]
