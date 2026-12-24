@@ -2,14 +2,17 @@ from config import openai_client
 import contextvars
 import datetime
 import json
+import logging
 import math
 import random
 import re
 import time
 import requests
 from bson import ObjectId
-from databases import db
+from databases import trips_collection
 from providers.maps import search_places, search_nearby, compute_route, fetch_place_details
+
+logger = logging.getLogger(__name__)
 
 _active_user_location = contextvars.ContextVar("_active_user_location", default=None)
 _active_turn_trip_id = contextvars.ContextVar("_active_turn_trip_id", default=None)
@@ -292,11 +295,18 @@ def _build_stay_hubs(day_clusters, destination, stay_shift_km=25.0):
             hotels_raw = []
 
         hotels = []
-        if isinstance(hotels_raw, list):
+        if isinstance(hotels_raw, dict) and "error" in hotels_raw:
+            logger.warning(f"Stay hub hotel lookup error for '{hub['hubArea']}': {hotels_raw['error']}")
+        elif isinstance(hotels_raw, list):
             for h in hotels_raw[:3]:
+                if not isinstance(h, dict):
+                    continue
+                h_name = str(h.get("name") or "").strip()
+                if not h_name:
+                    continue
                 hloc = h.get("location") or {}
                 hotels.append({
-                    "name": h.get("name"),
+                    "name": h_name,
                     "rating": h.get("rating"),
                     "priceLevel": h.get("price_level"),
                     "address": h.get("address"),
@@ -433,7 +443,7 @@ def outer_trip(arguments):
     arguments['created_at'] = datetime.datetime.now()
     arguments['tripPlan'] = []
 
-    result = db['trips'].insert_one(arguments)
+    result = trips_collection.insert_one(arguments)
     trip_id = str(result.inserted_id)
     _active_turn_trip_id.set(trip_id)
 
@@ -449,7 +459,7 @@ def generate_itinerary(trip_id, arguments):
     budget = arguments.get('budget', 'No budget specified')
     origin = arguments.get('origin')
 
-    existing_doc = db['trips'].find_one({'_id': oid}) if (not destination or not raw_duration or not origin) else None
+    existing_doc = trips_collection.find_one({'_id': oid}) if (not destination or not raw_duration or not origin) else None
     if existing_doc:
         destination = destination or existing_doc.get('destination')
         raw_duration = raw_duration or existing_doc.get('duration')
@@ -475,7 +485,10 @@ def generate_itinerary(trip_id, arguments):
     except Exception:
         raw_places = []
 
-    if not isinstance(raw_places, list):
+    if isinstance(raw_places, dict) and "error" in raw_places:
+        logger.warning(f"Attraction lookup error for '{destination}': {raw_places['error']}")
+        raw_places = []
+    elif not isinstance(raw_places, list):
         raw_places = []
 
     # Stage 2: Order places as a smooth start-to-end return loop & partition across all `duration` days
@@ -635,11 +648,26 @@ Expected JSON format:
     if dest_coords:
         update_fields["destinationCoords"] = dest_coords
     if isinstance(budget_breakdown, dict):
-        update_fields["budgetBreakdown"] = budget_breakdown
+        clean_categories = [
+            {
+                "category": str(c.get("category") or "Misc"),
+                "estimatedAmount": str(c.get("estimatedAmount") or ""),
+                **({"percentage": c["percentage"]} if c.get("percentage") is not None else {}),
+                **({"notes": str(c["notes"])} if c.get("notes") is not None else {}),
+            }
+            for c in (budget_breakdown.get("categories") or [])
+            if isinstance(c, dict)
+        ]
+        update_fields["budgetBreakdown"] = {
+            **({"currency": str(budget_breakdown["currency"])} if budget_breakdown.get("currency") is not None else {}),
+            **({"totalEstimate": str(budget_breakdown["totalEstimate"])} if budget_breakdown.get("totalEstimate") is not None else {}),
+            **({"summary": str(budget_breakdown["summary"])} if budget_breakdown.get("summary") is not None else {}),
+            "categories": clean_categories,
+        }
     if isinstance(description, str) and description.strip():
         update_fields["description"] = description.strip()
 
-    db['trips'].update_one({'_id': oid}, {'$set': update_fields})
+    trips_collection.update_one({'_id': oid}, {'$set': update_fields})
     _active_turn_trip_id.set(str(trip_id))
     return (
         f"Trip itinerary generated and saved successfully for trip ID: {trip_id} "
@@ -665,7 +693,7 @@ def get_itinerary(arguments):
                     query[key] = value
 
     print(f"[LOG-get_itinerary] Query: {query}")
-    trips = list(db['trips'].find(query))
+    trips = list(trips_collection.find(query))
 
     if len(trips) == 0:
         return f"No trips found matching your request for {arguments.get('destination', 'the specified destination')}."
@@ -768,9 +796,20 @@ def get_itinerary(arguments):
         return "\n".join(lines)
 
 
+_EDITABLE_TRIP_FIELDS = {
+    "title",
+    "destination",
+    "origin",
+    "start_date",
+    "end_date",
+    "duration",
+    "budget",
+    "description",
+}
+
+
 def update_itinerary(arguments=None, **kwargs):
-    from bson import ObjectId
-    trips = db['trips']
+    trips = trips_collection
 
     params = dict(arguments or {})
     params.update(kwargs)
@@ -784,12 +823,26 @@ def update_itinerary(arguments=None, **kwargs):
     field_name = params.get('field_name')
     field_value = params.get('field_value')
 
-    try:
-        oid = ObjectId(trip_id)
-    except Exception as e:
+    if not trip_id or not ObjectId.is_valid(str(trip_id)):
         return {"status": "error", "message": f"Invalid trip_id format: {trip_id}"}
+    oid = ObjectId(str(trip_id))
 
     _active_turn_trip_id.set(str(oid))
+
+    doc = trips.find_one({"_id": oid})
+    if not doc:
+        return {"status": "error", "message": f"Trip not found: {trip_id}"}
+
+    if operation in ("add", "remove", "modify"):
+        if array_target not in ("activities", "stops"):
+            return {"status": "error", "message": f"Invalid array_target: {array_target}"}
+        try:
+            day_num_int = int(day_number)
+        except (TypeError, ValueError):
+            return {"status": "error", "message": f"Invalid day_number: {day_number}"}
+        trip_plan = doc.get("tripPlan") or []
+        if day_num_int < 1 or day_num_int > len(trip_plan):
+            return {"status": "error", "message": f"Day {day_num_int} is out of range for {len(trip_plan)}-day tripPlan."}
 
     if operation == "add":
         day_idx = int(day_number) - 1
@@ -838,9 +891,14 @@ def update_itinerary(arguments=None, **kwargs):
         )
 
     elif operation == "update_field":
+        if not isinstance(field_name, str) or not field_name.strip():
+            return {"status": "error", "message": "Field name must be a non-empty string."}
+        if "." in field_name or "$" in field_name or field_name not in _EDITABLE_TRIP_FIELDS:
+            return {"status": "error", "message": f"Field '{field_name}' cannot be modified."}
+
         if field_name == "duration":
             try:
-                field_value = int(field_value)
+                field_value = _parse_duration_days(field_value, default=max(1, len(doc.get("tripPlan") or []) or 1))
             except (ValueError, TypeError):
                 pass
 
