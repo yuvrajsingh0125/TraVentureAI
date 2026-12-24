@@ -2,7 +2,7 @@ from datetime import datetime
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException
 from backend.schemas import TripDeleteResponse, TripPlanUpdateRequest
-from databases import db
+from databases import sessions_collection, trips_collection
 
 router = APIRouter(prefix="/api/trips", tags=["trips"])
 
@@ -62,7 +62,7 @@ def list_trips():
     List all trips without the heavy tripPlan array.
     Used by frontend list / card views.
     """
-    cursor = db['trips'].find({}, {"tripPlan": 0})
+    cursor = trips_collection.find({}, {"tripPlan": 0})
     return [_serialize_trip(doc, include_plan=False) for doc in cursor]
 
 
@@ -73,7 +73,7 @@ def get_trip_detail(trip_id: str):
     """
     oid = _validate_trip_oid(trip_id)
 
-    doc = db['trips'].find_one({"_id": oid})
+    doc = trips_collection.find_one({"_id": oid})
     if not doc:
         raise HTTPException(status_code=404, detail="Trip not found")
 
@@ -89,14 +89,14 @@ def update_trip_plan(trip_id: str, payload: TripPlanUpdateRequest):
     oid = _validate_trip_oid(trip_id)
 
     serialized_plan = [day.model_dump(exclude_none=True) for day in payload.tripPlan]
-    result = db['trips'].update_one(
+    result = trips_collection.update_one(
         {"_id": oid},
         {"$set": {"tripPlan": serialized_plan}}
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Trip not found")
 
-    updated_doc = db['trips'].find_one({"_id": oid})
+    updated_doc = trips_collection.find_one({"_id": oid})
     return _serialize_trip(updated_doc, include_plan=True)
 
 
@@ -109,12 +109,12 @@ def delete_trip(trip_id: str):
     """
     oid = _validate_trip_oid(trip_id)
 
-    result = db['trips'].delete_one({"_id": oid})
+    result = trips_collection.delete_one({"_id": oid})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Trip not found")
 
     try:
-        db['sessions'].update_many(
+        sessions_collection.update_many(
             {"activeTripId": trip_id},
             {"$set": {"activeTripId": None}}
         )
