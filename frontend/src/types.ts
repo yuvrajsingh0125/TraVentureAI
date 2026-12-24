@@ -1,3 +1,16 @@
+export interface AuthUser {
+  id: string;
+  email: string;
+  name?: string | null;
+}
+
+export interface AuthTokenResponse {
+  accessToken: string;
+  tokenType: string;
+  expiresIn: number;
+  user: AuthUser;
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;

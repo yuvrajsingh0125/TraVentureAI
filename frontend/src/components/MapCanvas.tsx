@@ -8,8 +8,8 @@ import {
   Utensils,
   BedDouble,
 } from 'lucide-react';
-import type { TripDetail, GeocodeResult, GeocodeBatchResponse } from '../types';
-import { batchGeocode } from '../api';
+import type { TripDetail, GeocodeResult } from '../types';
+import { batchGeocode, clientCoordCache, inflightGeocodeBatch } from '../api';
 
 interface MapCanvasProps {
   trip: TripDetail;
@@ -28,12 +28,7 @@ interface MappedPlace {
   source: string;
 }
 
-// Persistent client-side cache & in-flight deduplication (survives Timeline <-> Map toggles & StrictMode double mounts)
-const _CLIENT_COORD_CACHE = new Map<
-  string,
-  { results: Record<string, GeocodeResult | null>; destinationCoords: GeocodeResult | null }
->();
-const _INFLIGHT_BATCH = new Map<string, Promise<GeocodeBatchResponse>>();
+// Cache maps live in ../api so sign-out can clear them cleanly
 
 // Day color palette (consistent with TraVenture styling)
 const DAY_COLORS = [
@@ -103,7 +98,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
   }, [trip]);
 
   const cacheKey = `${trip._id}::${missingPlaces.join('|')}`;
-  const cachedEntry = missingPlaces.length > 0 ? _CLIENT_COORD_CACHE.get(cacheKey) : undefined;
+  const cachedEntry = missingPlaces.length > 0 ? clientCoordCache.get(cacheKey) : undefined;
 
   const coordinatesMap = useMemo(
     () => ({ ...(cachedEntry?.results || {}), ...fetchedCoordsMap, ...inlineCoords }),
@@ -115,7 +110,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
 
   // Call batchGeocode ONLY for missing places not already inline or cached
   useEffect(() => {
-    if (missingPlaces.length === 0 || _CLIENT_COORD_CACHE.has(cacheKey)) {
+    if (missingPlaces.length === 0 || clientCoordCache.has(cacheKey)) {
       return;
     }
 
@@ -123,17 +118,17 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
 
     async function loadMissingCoordinates() {
       try {
-        let pending = _INFLIGHT_BATCH.get(cacheKey);
+        let pending = inflightGeocodeBatch.get(cacheKey);
         if (!pending) {
           pending = batchGeocode(missingPlaces, trip.destination, trip._id);
-          _INFLIGHT_BATCH.set(cacheKey, pending);
+          inflightGeocodeBatch.set(cacheKey, pending);
         }
         const resp = await pending;
-        _INFLIGHT_BATCH.delete(cacheKey);
+        inflightGeocodeBatch.delete(cacheKey);
 
         const resolvedResults = resp.results || {};
         const resolvedDest = resp.destination_coords || trip.destinationCoords || null;
-        _CLIENT_COORD_CACHE.set(cacheKey, {
+        clientCoordCache.set(cacheKey, {
           results: resolvedResults,
           destinationCoords: resolvedDest,
         });
@@ -146,7 +141,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
           setResolvedCacheKey(cacheKey);
         }
       } catch (err: unknown) {
-        _INFLIGHT_BATCH.delete(cacheKey);
+        inflightGeocodeBatch.delete(cacheKey);
         if (!isCancelled) {
           const msg = err instanceof Error ? err.message : 'Failed to geocode places';
           setErrorForKey({ key: cacheKey, message: msg });

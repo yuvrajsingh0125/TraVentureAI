@@ -2,27 +2,62 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { SessionsSidebar } from './components/SessionsSidebar';
 import { ChatPanel } from './components/ChatPanel';
 import { ItineraryPanel } from './components/ItineraryPanel';
-import { 
-  sendChat, 
-  fetchTrips, 
-  fetchTripDetail, 
+import { AuthScreen } from './components/AuthScreen';
+import {
+  clearClientGeoCache,
+  deleteSession,
+  deleteTrip,
+  fetchSessions,
+  fetchTripDetail,
+  fetchTrips,
+  logoutUser,
+  refreshSession,
+  saveSession,
+  sendChat,
+  setAccessToken,
+  setOnUnauthorized,
   updateTripPlan,
-  deleteTrip, 
-  fetchSessions, 
-  saveSession, 
-  deleteSession 
 } from './api';
-import type { ChatMessage, DayPlan, Session, TripDetail, TripSummary, UserLocation, WorkspaceLayout } from './types';
-import { 
-  Columns2, 
-  MessageSquare, 
-  PanelLeft, 
+import type {
+  AuthUser,
+  ChatMessage,
+  DayPlan,
+  Session,
+  TripDetail,
+  TripSummary,
+  UserLocation,
+  WorkspaceLayout,
+} from './types';
+import {
+  Columns2,
+  Compass,
+  LogOut,
   Luggage,
+  MessageSquare,
+  PanelLeft,
 } from 'lucide-react';
 
-const STORAGE_KEY = 'traventure_sessions';
-const LEGACY_STORAGE_KEY = 'traventure_sessions_v1';
-const ACTIVE_SESSION_KEY = 'traventure_active_session';
+function sessionsStorageKey(userId: string): string {
+  return `traventure_sessions:${userId}`;
+}
+
+function activeSessionStorageKey(userId: string): string {
+  return `traventure_active_session:${userId}`;
+}
+
+function clearUserBrowserStorage(userId?: string): void {
+  try {
+    if (userId) {
+      localStorage.removeItem(sessionsStorageKey(userId));
+      localStorage.removeItem(activeSessionStorageKey(userId));
+    }
+    localStorage.removeItem('traventure_sessions');
+    localStorage.removeItem('traventure_sessions_v1');
+    localStorage.removeItem('traventure_active_session');
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function createInitialSession(): Session {
   const now = new Date().toISOString();
@@ -36,9 +71,9 @@ function createInitialSession(): Session {
   };
 }
 
-function loadSavedSessions(): Session[] {
+function loadSavedSessions(userId: string): Session[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
+    const raw = localStorage.getItem(sessionsStorageKey(userId));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -51,9 +86,9 @@ function loadSavedSessions(): Session[] {
   return [createInitialSession()];
 }
 
-function loadSavedActiveSessionId(initialSessions: Session[]): string {
+function loadSavedActiveSessionId(userId: string, initialSessions: Session[]): string {
   try {
-    const savedId = localStorage.getItem(ACTIVE_SESSION_KEY);
+    const savedId = localStorage.getItem(activeSessionStorageKey(userId));
     if (savedId && initialSessions.some((s) => s.id === savedId)) {
       return savedId;
     }
@@ -63,32 +98,30 @@ function loadSavedActiveSessionId(initialSessions: Session[]): string {
   return initialSessions[0]?.id || `sess_${Date.now()}`;
 }
 
-export const App: React.FC = () => {
-  // Session State
-  const [sessions, setSessions] = useState<Session[]>(loadSavedSessions);
-  const [activeSessionId, setActiveSessionId] = useState<string>(() => loadSavedActiveSessionId(sessions));
+interface WorkspaceProps {
+  user: AuthUser;
+  onSignOut: () => Promise<void>;
+}
+
+const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({ user, onSignOut }) => {
+  const [sessions, setSessions] = useState<Session[]>(() => loadSavedSessions(user.id));
+  const [activeSessionId, setActiveSessionId] = useState<string>(() =>
+    loadSavedActiveSessionId(user.id, loadSavedSessions(user.id))
+  );
   const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'offline'>('synced');
 
-  // Sidebar Collapse State
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
-
-  // Workspace View State ('split' | 'chat-only' | 'itinerary-only')
   const [layout, setLayout] = useState<WorkspaceLayout>('split');
 
-  // Trips State
   const [trips, setTrips] = useState<TripSummary[]>([]);
   const [activeTripId, setActiveTripId] = useState<string | null>(null);
   const [activeTrip, setActiveTrip] = useState<TripDetail | null>(null);
 
-  // Loading States
   const [isLoadingChat, setIsLoadingChat] = useState<boolean>(false);
   const [isLoadingTrips, setIsLoadingTrips] = useState<boolean>(false);
   const [isLoadingDetail, setIsLoadingDetail] = useState<boolean>(false);
-
-  // Opt-in browser GPS location for get_current_location / find_nearby
   const [userLocation, setUserLocation] = useState<UserLocation | null>(null);
 
-  // Active Session
   const activeSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
   const messages = activeSession?.messages || [];
   const activeSessionIdRef = useRef<string>(activeSessionId);
@@ -96,27 +129,24 @@ export const App: React.FC = () => {
     activeSessionIdRef.current = activeSessionId;
   }, [activeSessionId]);
 
-  // Persist sessions to localStorage
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+      localStorage.setItem(sessionsStorageKey(user.id), JSON.stringify(sessions));
     } catch (e) {
       console.warn('Failed to persist sessions:', e);
     }
-  }, [sessions]);
+  }, [sessions, user.id]);
 
-  // Persist active session ID to localStorage
   useEffect(() => {
     try {
       if (activeSessionId) {
-        localStorage.setItem(ACTIVE_SESSION_KEY, activeSessionId);
+        localStorage.setItem(activeSessionStorageKey(user.id), activeSessionId);
       }
     } catch (e) {
       console.warn('Failed to persist active session ID:', e);
     }
-  }, [activeSessionId]);
+  }, [activeSessionId, user.id]);
 
-  // Background server persistence helper
   const persistSessionRemote = useCallback(async (session: Session) => {
     try {
       await saveSession(session);
@@ -127,58 +157,60 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Load specific trip detail; linkToSession=true binds the trip to the active chat session
-  const selectTrip = useCallback(async (tripId: string, linkToSession: boolean = false) => {
-    setActiveTripId(tripId);
-    setIsLoadingDetail(true);
+  const selectTrip = useCallback(
+    async (tripId: string, linkToSession: boolean = false) => {
+      setActiveTripId(tripId);
+      setIsLoadingDetail(true);
 
-    if (linkToSession) {
-      const currentSessionId = activeSessionIdRef.current;
-      const nowIso = new Date().toISOString();
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id === currentSessionId && s.activeTripId !== tripId) {
-            const updated = { ...s, activeTripId: tripId, updatedAt: nowIso };
-            persistSessionRemote(updated);
-            return updated;
-          }
-          return s;
-        })
-      );
-    }
-
-    try {
-      const detail = await fetchTripDetail(tripId);
-      setActiveTrip(detail);
-    } catch (err) {
-      console.error('Failed to load trip detail:', err);
-    } finally {
-      setIsLoadingDetail(false);
-    }
-  }, [persistSessionRemote]);
-
-
-  // Fetch all trips and sync only the explicitly linked/preferred trip (never picking an unrelated random trip)
-  const loadTrips = useCallback(async (preferredTripId?: string | null) => {
-    setIsLoadingTrips(true);
-    try {
-      const list = await fetchTrips();
-      setTrips(list);
-
-      if (preferredTripId && list.some((t) => t._id === preferredTripId)) {
-        await selectTrip(preferredTripId, false);
-      } else {
-        setActiveTrip(null);
-        setActiveTripId(null);
+      if (linkToSession) {
+        const currentSessionId = activeSessionIdRef.current;
+        const nowIso = new Date().toISOString();
+        setSessions((prev) =>
+          prev.map((s) => {
+            if (s.id === currentSessionId && s.activeTripId !== tripId) {
+              const updated = { ...s, activeTripId: tripId, updatedAt: nowIso };
+              persistSessionRemote(updated);
+              return updated;
+            }
+            return s;
+          })
+        );
       }
-    } catch (err) {
-      console.error('Failed to fetch trips:', err);
-    } finally {
-      setIsLoadingTrips(false);
-    }
-  }, [selectTrip]);
 
-  // Delete trip handler with adjacent reselection and session hygiene
+      try {
+        const detail = await fetchTripDetail(tripId);
+        setActiveTrip(detail);
+      } catch (err) {
+        console.error('Failed to load trip detail:', err);
+      } finally {
+        setIsLoadingDetail(false);
+      }
+    },
+    [persistSessionRemote]
+  );
+
+  const loadTrips = useCallback(
+    async (preferredTripId?: string | null) => {
+      setIsLoadingTrips(true);
+      try {
+        const list = await fetchTrips();
+        setTrips(list);
+
+        if (preferredTripId && list.some((t) => t._id === preferredTripId)) {
+          await selectTrip(preferredTripId, false);
+        } else {
+          setActiveTrip(null);
+          setActiveTripId(null);
+        }
+      } catch (err) {
+        console.error('Failed to fetch trips:', err);
+      } finally {
+        setIsLoadingTrips(false);
+      }
+    },
+    [selectTrip]
+  );
+
   const handleDeleteTrip = useCallback(
     async (tripId: string) => {
       await deleteTrip(tripId);
@@ -220,7 +252,6 @@ export const App: React.FC = () => {
     [activeTripId, activeSessionId, selectTrip, trips, persistSessionRemote]
   );
 
-  // Direct UI itinerary edit handler (inline add/edit/remove/reorder)
   const handleUpdateTripPlan = useCallback(
     async (tripId: string, updatedPlan: DayPlan[]) => {
       const savedTrip = await updateTripPlan(tripId, updatedPlan);
@@ -231,7 +262,6 @@ export const App: React.FC = () => {
     [activeTripId]
   );
 
-  // Initial mount: sync sessions from Atlas first, then load matching activeTripId
   useEffect(() => {
     let isMounted = true;
 
@@ -245,12 +275,12 @@ export const App: React.FC = () => {
         if (Array.isArray(remoteSessions) && remoteSessions.length > 0) {
           setSessions(remoteSessions);
           try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(remoteSessions));
+            localStorage.setItem(sessionsStorageKey(user.id), JSON.stringify(remoteSessions));
           } catch (e) {
             console.warn('Failed to mirror remote sessions to localStorage:', e);
           }
 
-          const savedActiveId = localStorage.getItem(ACTIVE_SESSION_KEY);
+          const savedActiveId = localStorage.getItem(activeSessionStorageKey(user.id));
           const targetSession =
             (savedActiveId && remoteSessions.find((s) => s.id === savedActiveId)) ||
             remoteSessions[0];
@@ -259,18 +289,8 @@ export const App: React.FC = () => {
           resolvedTripId = targetSession.activeTripId || undefined;
           setSyncStatus('synced');
         } else {
-          // Remote is empty, check for local migration
-          const local = loadSavedSessions();
-          const hasContent = local.some((s) => s.messages.length > 0 || s.activeTripId);
-          if (hasContent) {
-            for (const s of local) {
-              try {
-                await saveSession(s);
-              } catch (err) {
-                console.warn(`Failed to migrate local session ${s.id}:`, err);
-              }
-            }
-          } else if (local.length > 0) {
+          const local = loadSavedSessions(user.id);
+          if (local.length > 0) {
             try {
               await saveSession(local[0]);
             } catch (err) {
@@ -296,9 +316,8 @@ export const App: React.FC = () => {
       isMounted = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [user.id]);
 
-  // Session Handlers
   const handleNewSession = () => {
     const newSess = createInitialSession();
     activeSessionIdRef.current = newSess.id;
@@ -348,7 +367,6 @@ export const App: React.FC = () => {
       }
     }
 
-    // Server-side session deletion
     try {
       await deleteSession(id);
     } catch (err) {
@@ -356,12 +374,10 @@ export const App: React.FC = () => {
     }
   };
 
-  // Chat Submission Handler
   const handleSendMessage = async (text: string) => {
     const userMessage: ChatMessage = { role: 'user', content: text };
     const nextMessages = [...messages, userMessage];
 
-    // Auto-update session title on first user turn
     const shouldRenameTitle =
       activeSession.title === 'New Trip Plan' && nextMessages.filter((m) => m.role === 'user').length === 1;
     const cleanTitle = shouldRenameTitle
@@ -393,7 +409,6 @@ export const App: React.FC = () => {
         content: response.content,
       };
 
-      // Re-sync trips and resolve whichever trip the conversation actually created/retrieved/edited
       const freshTrips = await fetchTrips();
       setTrips(freshTrips);
 
@@ -428,7 +443,7 @@ export const App: React.FC = () => {
           ...nextMessages,
           {
             role: 'assistant',
-            content: `⚠️ Failed to get response: ${errorMessage}. Ensure FastAPI is running on port 8000.`,
+            content: `⚠️ Failed to get response: ${errorMessage}.`,
           },
         ],
         updatedAt: new Date().toISOString(),
@@ -440,7 +455,6 @@ export const App: React.FC = () => {
       persistSessionRemote(errorUpdatedSession);
     } finally {
       setIsLoadingChat(false);
-      // Ensure canvas is re-synced with Atlas even if client experienced socket drops
       try {
         await loadTrips(resolvedTripId);
       } catch (e) {
@@ -449,10 +463,8 @@ export const App: React.FC = () => {
     }
   };
 
-
   return (
     <div className="flex h-screen w-screen bg-stone-100 overflow-hidden text-stone-900 font-sans">
-      {/* 1. Collapsible Trips & Conversations Sidebar */}
       <SessionsSidebar
         trips={trips}
         activeTripId={activeTripId}
@@ -471,11 +483,9 @@ export const App: React.FC = () => {
         onDeleteSession={handleDeleteSession}
       />
 
-      {/* Main Container */}
       <div className="flex-1 flex flex-col h-full overflow-hidden">
-        {/* Top Navbar */}
         <header className="traventure-top-nav h-14 bg-white border-b border-stone-200 px-5 flex items-center justify-between z-10 shrink-0">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setIsSidebarCollapsed((prev) => !prev)}
@@ -485,8 +495,8 @@ export const App: React.FC = () => {
               <PanelLeft className="w-4 h-4" />
             </button>
 
-            <div className="flex items-center gap-2">
-              <span className="font-extrabold text-sm tracking-tight text-stone-900">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-extrabold text-sm tracking-tight text-stone-900 shrink-0">
                 TraVenture<span className="text-amber-600 font-bold ml-0.5">AI</span>
               </span>
               <span className="text-stone-300">/</span>
@@ -496,8 +506,7 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          {/* Center/Right Layout View Toggles */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <div className="hidden sm:flex items-center bg-stone-100 p-1 rounded-xl border border-stone-200 text-xs">
               <button
                 type="button"
@@ -560,12 +569,25 @@ export const App: React.FC = () => {
                 <span className="hidden md:inline">Local Storage</span>
               </div>
             )}
+
+            <div className="flex items-center gap-1.5 pl-1 border-l border-stone-200">
+              <span className="hidden lg:inline text-[11px] font-medium text-stone-600 max-w-[130px] truncate" title={user.email}>
+                {user.name || user.email}
+              </span>
+              <button
+                type="button"
+                onClick={() => void onSignOut()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-stone-200 hover:border-rose-300 hover:bg-rose-50 text-stone-600 hover:text-rose-700 text-xs font-semibold transition-colors cursor-pointer"
+                title="Sign out and clear local session state"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Sign Out</span>
+              </button>
+            </div>
           </div>
         </header>
 
-        {/* Workspace Canvas (Split / Single) */}
         <main className="flex-1 flex flex-col md:flex-row overflow-hidden">
-          {/* Chat Panel */}
           {(layout === 'split' || layout === 'chat-only') && (
             <section
               className={`traventure-chat-panel h-full transition-all duration-200 ${
@@ -587,7 +609,6 @@ export const App: React.FC = () => {
             </section>
           )}
 
-          {/* Itinerary Canvas Panel */}
           {(layout === 'split' || layout === 'itinerary-only') && (
             <section
               className={`traventure-itinerary-panel h-full transition-all duration-200 ${
@@ -618,6 +639,73 @@ export const App: React.FC = () => {
       </div>
     </div>
   );
+};
+
+export const App: React.FC = () => {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(true);
+  const currentUserIdRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    currentUserIdRef.current = user?.id;
+  }, [user?.id]);
+
+  const clearClientState = useCallback((targetUserId?: string) => {
+    setAccessToken(null);
+    clearClientGeoCache();
+    clearUserBrowserStorage(targetUserId);
+    setUser(null);
+  }, []);
+
+  useEffect(() => {
+    setOnUnauthorized(() => {
+      clearClientState(currentUserIdRef.current);
+    });
+    return () => {
+      setOnUnauthorized(null);
+    };
+  }, [clearClientState]);
+
+  useEffect(() => {
+    let active = true;
+    async function restoreSession() {
+      const refreshed = await refreshSession();
+      if (!active) return;
+      if (refreshed?.user) {
+        setUser(refreshed.user);
+      } else {
+        setAccessToken(null);
+      }
+      setIsCheckingAuth(false);
+    }
+    void restoreSession();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    const uid = user?.id;
+    await logoutUser();
+    clearClientState(uid);
+  }, [clearClientState, user?.id]);
+
+  if (isCheckingAuth) {
+    return (
+      <div className="h-screen w-screen bg-stone-100 flex flex-col items-center justify-center gap-2 text-stone-600 text-xs">
+        <div className="w-9 h-9 rounded-xl bg-stone-900 text-amber-400 flex items-center justify-center animate-pulse">
+          <Compass className="w-5 h-5" />
+        </div>
+        <span className="font-semibold">Restoring TraVenture session...</span>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthScreen onAuthenticated={(authedUser) => setUser(authedUser)} />;
+  }
+
+  return <AuthenticatedWorkspace key={user.id} user={user} onSignOut={handleSignOut} />;
 };
 
 export default App;
