@@ -13,9 +13,13 @@ from bson import ObjectId
 from fastapi.testclient import TestClient
 
 import ai_agent
+import config
+from backend.auth import AuthContext, create_access_token
 from backend.main import app
 from providers.maps import compute_route
 from providers.weather import geocode_location
+
+TEST_JWT_SECRET = "traventure-unit-test-jwt-secret-32-bytes-min"
 
 
 class TestPhase1Refinements(unittest.TestCase):
@@ -53,19 +57,24 @@ class TestPhase1Refinements(unittest.TestCase):
 
     def test_geocode_batch_validates_trip_id(self):
         client = TestClient(app)
-        res_bad = client.post(
-            "/api/geocode/batch",
-            json={"places": ["Hawa Mahal"], "destination": "Jaipur", "trip_id": "bad-id"},
-        )
-        self.assertEqual(res_bad.status_code, 400)
-
-        with patch("backend.routers.geocode.trips_collection") as mock_trips:
-            mock_trips.find_one.return_value = None
-            res_missing = client.post(
+        with patch.object(config, "JWT_SECRET", TEST_JWT_SECRET):
+            token, _ = create_access_token(str(ObjectId()), "phase1@example.com")
+            headers = {"Authorization": f"Bearer {token}"}
+            res_bad = client.post(
                 "/api/geocode/batch",
-                json={"places": ["Hawa Mahal"], "destination": "Jaipur", "trip_id": str(ObjectId())},
+                json={"places": ["Hawa Mahal"], "destination": "Jaipur", "trip_id": "bad-id"},
+                headers=headers,
             )
-            self.assertEqual(res_missing.status_code, 404)
+            self.assertEqual(res_bad.status_code, 400)
+
+            with patch("backend.routers.geocode.trips_collection") as mock_trips:
+                mock_trips.find_one.return_value = None
+                res_missing = client.post(
+                    "/api/geocode/batch",
+                    json={"places": ["Hawa Mahal"], "destination": "Jaipur", "trip_id": str(ObjectId())},
+                    headers=headers,
+                )
+                self.assertEqual(res_missing.status_code, 404)
 
     def test_stay_hubs_filters_blank_hotels_and_no_fabricated_nightly_rates(self):
         day_clusters = [
@@ -93,11 +102,14 @@ class TestPhase1Refinements(unittest.TestCase):
 
     def test_update_itinerary_rejects_oob_day_and_dot_path_fields(self):
         oid = ObjectId()
+        owner_id = str(ObjectId())
         doc = {
             "_id": oid,
+            "user_id": owner_id,
             "title": "Jaipur",
             "tripPlan": [{"dayNumber": 1, "activities": [], "stops": []}],
         }
+        auth_tok = ai_agent.set_active_auth_context(AuthContext(user_id=owner_id, email="phase1@example.com"))
         tok = ai_agent._active_turn_trip_id.set(None)
         try:
             with patch("ai_agent.trips_collection") as mock_trips:
@@ -120,6 +132,7 @@ class TestPhase1Refinements(unittest.TestCase):
                 self.assertEqual(bad_field["status"], "error")
         finally:
             ai_agent._active_turn_trip_id.reset(tok)
+            ai_agent.reset_active_auth_context(auth_tok)
 
     def test_lifespan_startup_indexes_and_clean_shutdown(self):
         with (

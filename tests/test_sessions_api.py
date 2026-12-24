@@ -22,9 +22,14 @@ while cur and cur != os.path.dirname(cur):
         break
     cur = os.path.dirname(cur)
 
+from bson import ObjectId
 from fastapi.testclient import TestClient
+import config
+from backend.auth import create_access_token
 from backend.main import app
 from databases import db
+
+TEST_JWT_SECRET = "traventure-unit-test-jwt-secret-32-bytes-min"
 
 
 class TestSessionsAPI(unittest.TestCase):
@@ -39,6 +44,11 @@ class TestSessionsAPI(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         """Initialize FastAPI TestClient, verify Atlas DB connectivity, and purge test remnants."""
+        cls._prev_secret = config.JWT_SECRET
+        config.JWT_SECRET = TEST_JWT_SECRET
+        cls.test_user_id = str(ObjectId())
+        token, _ = create_access_token(cls.test_user_id, "sessions-test@example.com")
+        cls.auth_headers = {"Authorization": f"Bearer {token}"}
         cls.client = TestClient(app)
         # Verify MongoDB connection is active
         try:
@@ -55,6 +65,7 @@ class TestSessionsAPI(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         """Safety cleanup: delete any residual test sessions created by this test runner."""
+        config.JWT_SECRET = cls._prev_secret
         try:
             db['sessions'].delete_many({"id": {"$regex": r"^__test_session_"}})
         except Exception as e:
@@ -103,7 +114,7 @@ class TestSessionsAPI(unittest.TestCase):
         2. Direct MongoDB Atlas query confirms document exists in 'sessions' collection.
         3. All fields (id, title, messages, activeTripId, createdAt, updatedAt) are preserved.
         """
-        response = self.client.post("/api/sessions", json=self.test_payload)
+        response = self.client.post("/api/sessions", json=self.test_payload, headers=self.auth_headers)
         self.assertEqual(response.status_code, 200, f"Expected 200, got {response.status_code}: {response.text}")
         data = response.json()
 
@@ -130,7 +141,7 @@ class TestSessionsAPI(unittest.TestCase):
         4. Direct MongoDB query confirms updated fields and no duplicate documents created.
         """
         # 1. Initial creation
-        create_res = self.client.post("/api/sessions", json=self.test_payload)
+        create_res = self.client.post("/api/sessions", json=self.test_payload, headers=self.auth_headers)
         self.assertEqual(create_res.status_code, 200)
 
         # 2. Update session with new message and changed activeTripId
@@ -142,7 +153,7 @@ class TestSessionsAPI(unittest.TestCase):
         updated_payload["activeTripId"] = "7bc39597f249c450939b2213"
         updated_payload["updatedAt"] = datetime.now(timezone.utc).isoformat()
 
-        update_res = self.client.post("/api/sessions", json=updated_payload)
+        update_res = self.client.post("/api/sessions", json=updated_payload, headers=self.auth_headers)
         self.assertEqual(update_res.status_code, 200)
         updated_data = update_res.json()
 
@@ -164,9 +175,9 @@ class TestSessionsAPI(unittest.TestCase):
         2. Newly created session is present in the returned list.
         """
         # Ensure session exists in database
-        self.client.post("/api/sessions", json=self.test_payload)
+        self.client.post("/api/sessions", json=self.test_payload, headers=self.auth_headers)
 
-        response = self.client.get("/api/sessions")
+        response = self.client.get("/api/sessions", headers=self.auth_headers)
         self.assertEqual(response.status_code, 200)
         sessions_list = response.json()
         self.assertIsInstance(sessions_list, list)
@@ -183,9 +194,9 @@ class TestSessionsAPI(unittest.TestCase):
         2. Preserves conversation messages and active trip reference.
         """
         # Ensure session exists
-        self.client.post("/api/sessions", json=self.test_payload)
+        self.client.post("/api/sessions", json=self.test_payload, headers=self.auth_headers)
 
-        response = self.client.get(f"/api/sessions/{self.test_session_id}")
+        response = self.client.get(f"/api/sessions/{self.test_session_id}", headers=self.auth_headers)
         self.assertEqual(response.status_code, 200)
         data = response.json()
 
@@ -199,7 +210,7 @@ class TestSessionsAPI(unittest.TestCase):
         Verify GET /api/sessions/{non_existent} returns HTTP 404 with detail 'Session not found'.
         """
         non_existent_id = f"__test_non_existent_{uuid.uuid4().hex}__"
-        response = self.client.get(f"/api/sessions/{non_existent_id}")
+        response = self.client.get(f"/api/sessions/{non_existent_id}", headers=self.auth_headers)
         self.assertEqual(response.status_code, 404)
         data = response.json()
         self.assertEqual(data.get("detail"), "Session not found")
@@ -212,10 +223,10 @@ class TestSessionsAPI(unittest.TestCase):
         3. Direct MongoDB query confirms document is deleted from Atlas collection.
         """
         # Ensure session exists
-        self.client.post("/api/sessions", json=self.test_payload)
+        self.client.post("/api/sessions", json=self.test_payload, headers=self.auth_headers)
 
         # Execute DELETE
-        response = self.client.delete(f"/api/sessions/{self.test_session_id}")
+        response = self.client.delete(f"/api/sessions/{self.test_session_id}", headers=self.auth_headers)
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data.get("status"), "ok")
@@ -223,7 +234,7 @@ class TestSessionsAPI(unittest.TestCase):
         self.assertIn("deleted successfully", data.get("message", "").lower())
 
         # Subsequent GET returns 404
-        get_res = self.client.get(f"/api/sessions/{self.test_session_id}")
+        get_res = self.client.get(f"/api/sessions/{self.test_session_id}", headers=self.auth_headers)
         self.assertEqual(get_res.status_code, 404)
         self.assertEqual(get_res.json().get("detail"), "Session not found")
 
@@ -236,7 +247,7 @@ class TestSessionsAPI(unittest.TestCase):
         Verify DELETE /api/sessions/{non_existent} returns HTTP 404 with detail 'Session not found'.
         """
         non_existent_id = f"__test_non_existent_{uuid.uuid4().hex}__"
-        response = self.client.delete(f"/api/sessions/{non_existent_id}")
+        response = self.client.delete(f"/api/sessions/{non_existent_id}", headers=self.auth_headers)
         self.assertEqual(response.status_code, 404)
         data = response.json()
         self.assertEqual(data.get("detail"), "Session not found")
@@ -248,14 +259,14 @@ class TestSessionsAPI(unittest.TestCase):
         2. Second DELETE on same session ID returns 404 ('Session not found').
         """
         # Create session
-        self.client.post("/api/sessions", json=self.test_payload)
+        self.client.post("/api/sessions", json=self.test_payload, headers=self.auth_headers)
 
         # First DELETE
-        del_1 = self.client.delete(f"/api/sessions/{self.test_session_id}")
+        del_1 = self.client.delete(f"/api/sessions/{self.test_session_id}", headers=self.auth_headers)
         self.assertEqual(del_1.status_code, 200)
 
         # Second DELETE
-        del_2 = self.client.delete(f"/api/sessions/{self.test_session_id}")
+        del_2 = self.client.delete(f"/api/sessions/{self.test_session_id}", headers=self.auth_headers)
         self.assertEqual(del_2.status_code, 404)
         self.assertEqual(del_2.json().get("detail"), "Session not found")
 
@@ -272,14 +283,14 @@ class TestSessionsAPI(unittest.TestCase):
             "createdAt": "2026-11-01T10:00:00Z",
             "updatedAt": "2026-11-01T10:00:00Z",
         }
-        self.client.post("/api/sessions", json=older_payload)
+        self.client.post("/api/sessions", json=older_payload, headers=self.auth_headers)
 
         # Create second session with newer updatedAt
         newer_payload = dict(self.test_payload)
         newer_payload["updatedAt"] = "2026-11-05T12:00:00Z"
-        self.client.post("/api/sessions", json=newer_payload)
+        self.client.post("/api/sessions", json=newer_payload, headers=self.auth_headers)
 
-        response = self.client.get("/api/sessions")
+        response = self.client.get("/api/sessions", headers=self.auth_headers)
         self.assertEqual(response.status_code, 200)
         data = response.json()
 
