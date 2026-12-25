@@ -3,6 +3,7 @@ import { SessionsSidebar } from './components/SessionsSidebar';
 import { ChatPanel } from './components/ChatPanel';
 import { ItineraryPanel } from './components/ItineraryPanel';
 import { AuthScreen } from './components/AuthScreen';
+import { WeatherQuickCheck } from './components/WeatherQuickCheck';
 import {
   clearClientGeoCache,
   deleteSession,
@@ -22,6 +23,7 @@ import type {
   AuthUser,
   ChatMessage,
   DayPlan,
+  MobileTab,
   Session,
   TripDetail,
   TripSummary,
@@ -29,13 +31,35 @@ import type {
   WorkspaceLayout,
 } from './types';
 import {
+  CloudSun,
   Columns2,
   Compass,
+  Download,
   LogOut,
   Luggage,
+  Map as MapIcon,
+  Menu,
   MessageSquare,
   PanelLeft,
+  WifiOff,
 } from 'lucide-react';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
+const OfflineBanner: React.FC = () => (
+  <div
+    role="status"
+    className="no-print shrink-0 bg-amber-50 border-b border-amber-200 px-3 md:px-5 py-1.5 text-amber-900 text-[11px] flex items-center gap-2"
+  >
+    <WifiOff className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+    <span className="truncate font-medium">
+      Offline — cached shell &amp; local chats stay available; AI chat, map tiles, and live weather need a connection.
+    </span>
+  </div>
+);
 
 function sessionsStorageKey(userId: string): string {
   return `traventure_sessions:${userId}`;
@@ -101,9 +125,18 @@ function loadSavedActiveSessionId(userId: string, initialSessions: Session[]): s
 interface WorkspaceProps {
   user: AuthUser;
   onSignOut: () => Promise<void>;
+  isOnline: boolean;
+  canInstall: boolean;
+  onInstall: () => Promise<void>;
 }
 
-const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({ user, onSignOut }) => {
+const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({
+  user,
+  onSignOut,
+  isOnline,
+  canInstall,
+  onInstall,
+}) => {
   const [sessions, setSessions] = useState<Session[]>(() => loadSavedSessions(user.id));
   const [activeSessionId, setActiveSessionId] = useState<string>(() =>
     loadSavedActiveSessionId(user.id, loadSavedSessions(user.id))
@@ -111,7 +144,11 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({ user, onSignOut }) =
   const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'offline'>('synced');
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
   const [layout, setLayout] = useState<WorkspaceLayout>('split');
+  const [mobileTab, setMobileTab] = useState<MobileTab>('chat');
+  const [itineraryViewMode, setItineraryViewMode] = useState<'timeline' | 'map'>('timeline');
+  const [isWeatherOpen, setIsWeatherOpen] = useState<boolean>(false);
 
   const [trips, setTrips] = useState<TripSummary[]>([]);
   const [activeTripId, setActiveTripId] = useState<string | null>(null);
@@ -128,6 +165,17 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({ user, onSignOut }) =
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
   }, [activeSessionId]);
+
+  useEffect(() => {
+    if (!isWeatherOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsWeatherOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isWeatherOpen]);
 
   useEffect(() => {
     try {
@@ -464,7 +512,7 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({ user, onSignOut }) =
   };
 
   return (
-    <div className="flex h-screen w-screen bg-stone-100 overflow-hidden text-stone-900 font-sans">
+    <div className="flex h-dvh w-screen bg-stone-100 overflow-hidden text-stone-900 font-sans">
       <SessionsSidebar
         trips={trips}
         activeTripId={activeTripId}
@@ -472,42 +520,89 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({ user, onSignOut }) =
           if (layout === 'chat-only') {
             setLayout('split');
           }
+          setItineraryViewMode('timeline');
+          setMobileTab('itinerary');
           void selectTrip(id, false);
         }}
         sessions={sessions}
         activeSessionId={activeSessionId}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
-        onSelectSession={handleSelectSession}
-        onNewSession={handleNewSession}
+        isMobileOpen={isMobileSidebarOpen}
+        onCloseMobile={() => setIsMobileSidebarOpen(false)}
+        onSelectSession={(id) => {
+          setMobileTab('chat');
+          handleSelectSession(id);
+        }}
+        onNewSession={() => {
+          setMobileTab('chat');
+          handleNewSession();
+        }}
         onDeleteSession={handleDeleteSession}
       />
 
-      <div className="flex-1 flex flex-col h-full overflow-hidden">
-        <header className="traventure-top-nav h-14 bg-white border-b border-stone-200 px-5 flex items-center justify-between z-10 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+      <div className="flex-1 flex flex-col h-full overflow-hidden relative">
+        <header className="traventure-top-nav h-14 bg-white border-b border-stone-200 px-3 md:px-5 flex items-center justify-between gap-2 z-10 shrink-0">
+          <div className="flex items-center gap-2 md:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileSidebarOpen(true)}
+              className="md:hidden p-1.5 rounded-lg border border-stone-200 hover:bg-stone-50 text-stone-600 transition-colors cursor-pointer shrink-0"
+              aria-label="Open navigation menu"
+              title="Open Trips & Chats"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
             <button
               type="button"
               onClick={() => setIsSidebarCollapsed((prev) => !prev)}
-              className="p-1.5 rounded-lg border border-stone-200 hover:bg-stone-50 text-stone-600 transition-colors cursor-pointer"
+              className="hidden md:inline-flex p-1.5 rounded-lg border border-stone-200 hover:bg-stone-50 text-stone-600 transition-colors cursor-pointer shrink-0"
               title="Toggle Sessions Sidebar"
             >
               <PanelLeft className="w-4 h-4" />
             </button>
 
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 md:gap-2 min-w-0">
               <span className="font-extrabold text-sm tracking-tight text-stone-900 shrink-0">
                 TraVenture<span className="text-amber-600 font-bold ml-0.5">AI</span>
               </span>
-              <span className="text-stone-300">/</span>
-              <span className="text-xs font-semibold text-stone-600 truncate max-w-xs sm:max-w-md">
+              <span className="text-stone-300 shrink-0">/</span>
+              <span className="text-xs font-semibold text-stone-600 truncate max-w-[110px] sm:max-w-xs md:max-w-md">
                 {activeSession.title}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden sm:flex items-center bg-stone-100 p-1 rounded-xl border border-stone-200 text-xs">
+          <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+            {canInstall && (
+              <button
+                type="button"
+                onClick={() => void onInstall()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-semibold transition-colors shadow-2xs cursor-pointer"
+                title="Install TraVenture app"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Install</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIsWeatherOpen((prev) => !prev)}
+              aria-expanded={isWeatherOpen}
+              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                isWeatherOpen
+                  ? 'bg-amber-50 border-amber-300 text-amber-900'
+                  : 'border-stone-200 hover:bg-stone-50 text-stone-700'
+              }`}
+              title="Quick-check destination weather"
+            >
+              <CloudSun className="w-3.5 h-3.5 text-amber-600" />
+              <span>Weather</span>
+            </button>
+
+            <div className="hidden md:flex items-center bg-stone-100 p-1 rounded-xl border border-stone-200 text-xs">
               <button
                 type="button"
                 onClick={() => setLayout('split')}
@@ -552,19 +647,19 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({ user, onSignOut }) =
             </div>
 
             {syncStatus === 'synced' && (
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-800 text-[11px] font-semibold" title="Synced with MongoDB Atlas">
+              <div className="flex items-center gap-1.5 px-2 md:px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-800 text-[11px] font-semibold" title="Synced with MongoDB Atlas">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                 <span className="hidden md:inline">Atlas Synced</span>
               </div>
             )}
             {syncStatus === 'syncing' && (
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200/80 text-amber-800 text-[11px] font-semibold animate-pulse" title="Synchronizing with server...">
+              <div className="flex items-center gap-1.5 px-2 md:px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200/80 text-amber-800 text-[11px] font-semibold animate-pulse" title="Synchronizing with server...">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
                 <span className="hidden md:inline">Syncing...</span>
               </div>
             )}
             {syncStatus === 'offline' && (
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-200/80 border border-stone-300 text-stone-700 text-[11px] font-semibold" title="Operating in offline localStorage fallback mode">
+              <div className="flex items-center gap-1.5 px-2 md:px-2.5 py-1 rounded-full bg-stone-200/80 border border-stone-300 text-stone-700 text-[11px] font-semibold" title="Operating in offline localStorage fallback mode">
                 <span className="w-1.5 h-1.5 rounded-full bg-stone-500" />
                 <span className="hidden md:inline">Local Storage</span>
               </div>
@@ -577,7 +672,7 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({ user, onSignOut }) =
               <button
                 type="button"
                 onClick={() => void onSignOut()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-stone-200 hover:border-rose-300 hover:bg-rose-50 text-stone-600 hover:text-rose-700 text-xs font-semibold transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2 md:px-2.5 py-1 rounded-lg border border-stone-200 hover:border-rose-300 hover:bg-rose-50 text-stone-600 hover:text-rose-700 text-xs font-semibold transition-colors cursor-pointer"
                 title="Sign out and clear local session state"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -587,55 +682,157 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({ user, onSignOut }) =
           </div>
         </header>
 
-        <main className="flex-1 flex flex-col md:flex-row overflow-hidden">
-          {(layout === 'split' || layout === 'chat-only') && (
-            <section
-              className={`traventure-chat-panel h-full transition-all duration-200 ${
-                layout === 'chat-only'
-                  ? 'w-full'
-                  : 'w-full md:w-[42%] lg:w-[40%] xl:w-[38%] shrink-0'
-              }`}
-            >
-              <ChatPanel
-                messages={messages}
-                isLoading={isLoadingChat}
-                userLocation={userLocation}
-                onUserLocationChange={setUserLocation}
-                onSendMessage={handleSendMessage}
-                onFocusItinerary={
-                  layout === 'split' ? () => setLayout('itinerary-only') : undefined
-                }
-              />
-            </section>
-          )}
+        {!isOnline && <OfflineBanner />}
 
-          {(layout === 'split' || layout === 'itinerary-only') && (
-            <section
-              className={`traventure-itinerary-panel h-full transition-all duration-200 ${
-                layout === 'itinerary-only'
-                  ? 'w-full'
-                  : 'w-full md:w-[58%] lg:w-[60%] xl:w-[62%]'
-              }`}
-            >
-              <ItineraryPanel
-                key={activeTripId ?? 'none'}
-                trips={trips}
-                activeTrip={activeTrip}
-                activeTripId={activeTripId}
-                isLoadingTrips={isLoadingTrips}
-                isLoadingDetail={isLoadingDetail}
-                isExpandedFull={layout === 'itinerary-only'}
-                onToggleExpandFull={() =>
-                  setLayout((prev) => (prev === 'itinerary-only' ? 'split' : 'itinerary-only'))
-                }
-                onSelectTrip={(id) => void selectTrip(id, false)}
-                onRefresh={() => loadTrips(activeTripId || undefined)}
-                onDeleteTrip={handleDeleteTrip}
-                onUpdateTripPlan={handleUpdateTripPlan}
-              />
-            </section>
-          )}
+        {isWeatherOpen && (
+          <div
+            className="no-print hidden md:block absolute top-14 right-5 mt-2 z-30 w-96 max-w-[calc(100vw-2.5rem)] shadow-xl rounded-2xl"
+            role="dialog"
+            aria-label="Destination weather quick-check"
+          >
+            <WeatherQuickCheck
+              key={activeTrip?.destination ?? 'none'}
+              defaultDestination={activeTrip?.destination}
+              isOnline={isOnline}
+              compact
+              onClose={() => setIsWeatherOpen(false)}
+            />
+          </div>
+        )}
+
+        <main className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+          <section
+            className={`traventure-chat-panel h-full min-h-0 flex-col transition-all duration-200 w-full ${
+              mobileTab === 'chat' ? 'flex' : 'hidden'
+            } ${
+              layout === 'itinerary-only'
+                ? 'md:hidden'
+                : layout === 'chat-only'
+                  ? 'md:flex md:w-full'
+                  : 'md:flex md:w-[42%] lg:w-[40%] xl:w-[38%] md:shrink-0'
+            }`}
+          >
+            <ChatPanel
+              messages={messages}
+              isLoading={isLoadingChat}
+              userLocation={userLocation}
+              onUserLocationChange={setUserLocation}
+              onSendMessage={handleSendMessage}
+              onFocusItinerary={
+                layout === 'split'
+                  ? () => {
+                      setLayout('itinerary-only');
+                      setItineraryViewMode('timeline');
+                      setMobileTab('itinerary');
+                    }
+                  : undefined
+              }
+            />
+          </section>
+
+          <section
+            className={`traventure-itinerary-panel h-full min-h-0 flex-col transition-all duration-200 w-full ${
+              mobileTab === 'itinerary' || mobileTab === 'map' ? 'flex' : 'hidden'
+            } ${
+              layout === 'chat-only'
+                ? 'md:hidden'
+                : layout === 'itinerary-only'
+                  ? 'md:flex md:w-full'
+                  : 'md:flex md:w-[58%] lg:w-[60%] xl:w-[62%]'
+            }`}
+          >
+            <ItineraryPanel
+              key={activeTripId ?? 'none'}
+              trips={trips}
+              activeTrip={activeTrip}
+              activeTripId={activeTripId}
+              isLoadingTrips={isLoadingTrips}
+              isLoadingDetail={isLoadingDetail}
+              isExpandedFull={layout === 'itinerary-only'}
+              onToggleExpandFull={() =>
+                setLayout((prev) => (prev === 'itinerary-only' ? 'split' : 'itinerary-only'))
+              }
+              viewMode={itineraryViewMode}
+              onViewModeChange={(mode) => {
+                setItineraryViewMode(mode);
+                setMobileTab(mode === 'map' ? 'map' : 'itinerary');
+              }}
+              onSelectTrip={(id) => void selectTrip(id, false)}
+              onRefresh={() => loadTrips(activeTripId || undefined)}
+              onDeleteTrip={handleDeleteTrip}
+              onUpdateTripPlan={handleUpdateTripPlan}
+            />
+          </section>
+
+          <section
+            className={`${
+              mobileTab === 'weather' ? 'flex' : 'hidden'
+            } md:hidden flex-1 min-h-0 overflow-y-auto p-3 flex-col`}
+            aria-label="Destination weather"
+          >
+            <WeatherQuickCheck
+              key={activeTrip?.destination ?? 'none'}
+              defaultDestination={activeTrip?.destination}
+              isOnline={isOnline}
+            />
+          </section>
         </main>
+
+        {/* Mobile 1-Tap Bottom Navigation */}
+        <nav
+          aria-label="Mobile workspace navigation"
+          className="no-print md:hidden shrink-0 bg-white border-t border-stone-200 grid grid-cols-4 pb-[env(safe-area-inset-bottom)] z-20"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setMobileTab('itinerary');
+              setItineraryViewMode('timeline');
+            }}
+            className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+              mobileTab === 'itinerary' ? 'text-amber-700' : 'text-stone-500 hover:text-stone-800'
+            }`}
+          >
+            <Luggage className="w-4 h-4" />
+            <span>Itinerary</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileTab('map');
+              setItineraryViewMode('map');
+            }}
+            className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+              mobileTab === 'map' ? 'text-amber-700' : 'text-stone-500 hover:text-stone-800'
+            }`}
+          >
+            <MapIcon className="w-4 h-4" />
+            <span>Map</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileTab('chat')}
+            className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+              mobileTab === 'chat' ? 'text-amber-700' : 'text-stone-500 hover:text-stone-800'
+            }`}
+          >
+            <MessageSquare className="w-4 h-4" />
+            <span>Chat</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileTab('weather')}
+            className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+              mobileTab === 'weather' ? 'text-amber-700' : 'text-stone-500 hover:text-stone-800'
+            }`}
+          >
+            <CloudSun className="w-4 h-4" />
+            <span>Weather</span>
+          </button>
+        </nav>
       </div>
     </div>
   );
@@ -644,11 +841,60 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({ user, onSignOut }) =
 export const App: React.FC = () => {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(true);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isInstalled, setIsInstalled] = useState<boolean>(false);
+  const [isStandalone] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      Boolean(window.matchMedia?.('(display-mode: standalone)').matches) ||
+      Boolean((navigator as Navigator & { standalone?: boolean }).standalone)
+    );
+  });
   const currentUserIdRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     currentUserIdRef.current = user?.id;
   }, [user?.id]);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const handleAppInstalled = () => {
+      setInstallPrompt(null);
+      setIsInstalled(true);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
+  const canInstall = Boolean(installPrompt) && !isStandalone && !isInstalled;
+
+  const handleInstall = useCallback(async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  }, [installPrompt]);
 
   const clearClientState = useCallback((targetUserId?: string) => {
     setAccessToken(null);
@@ -692,7 +938,7 @@ export const App: React.FC = () => {
 
   if (isCheckingAuth) {
     return (
-      <div className="h-screen w-screen bg-stone-100 flex flex-col items-center justify-center gap-2 text-stone-600 text-xs">
+      <div className="h-dvh w-screen bg-stone-100 flex flex-col items-center justify-center gap-2 text-stone-600 text-xs">
         <div className="w-9 h-9 rounded-xl bg-stone-900 text-amber-400 flex items-center justify-center animate-pulse">
           <Compass className="w-5 h-5" />
         </div>
@@ -702,10 +948,24 @@ export const App: React.FC = () => {
   }
 
   if (!user) {
-    return <AuthScreen onAuthenticated={(authedUser) => setUser(authedUser)} />;
+    return (
+      <div className="min-h-dvh flex flex-col bg-stone-100">
+        {!isOnline && <OfflineBanner />}
+        <AuthScreen onAuthenticated={(authedUser) => setUser(authedUser)} />
+      </div>
+    );
   }
 
-  return <AuthenticatedWorkspace key={user.id} user={user} onSignOut={handleSignOut} />;
+  return (
+    <AuthenticatedWorkspace
+      key={user.id}
+      user={user}
+      onSignOut={handleSignOut}
+      isOnline={isOnline}
+      canInstall={canInstall}
+      onInstall={handleInstall}
+    />
+  );
 };
 
 export default App;

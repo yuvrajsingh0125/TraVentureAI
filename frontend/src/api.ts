@@ -12,6 +12,7 @@ import type {
   DeleteSessionResponse,
   GeocodeBatchResponse,
   UserLocation,
+  WeatherResponse,
 } from './types';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
@@ -280,6 +281,15 @@ export async function batchGeocode(
   });
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res, 'Failed to batch geocode'));
+  }
+  return res.json();
+}
+
+export async function fetchWeather(destination: string, days: number = 5): Promise<WeatherResponse> {
+  const query = encodeURIComponent(destination.trim());
+  const res = await apiFetch(`${API_BASE}/api/providers/weather?destination=${query}&days=${days}`);
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, 'Failed to fetch weather forecast'));
   }
   return res.json();
 }

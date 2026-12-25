@@ -180,3 +180,37 @@ export interface GeocodeBatchResponse {
 
 export type WorkspaceLayout = 'split' | 'chat-only' | 'itinerary-only';
 
+export type MobileTab = 'itinerary' | 'map' | 'chat' | 'weather';
+
+export interface WeatherLocation {
+  name: string | null;
+  latitude: number;
+  longitude: number;
+  country?: string | null;
+  admin1?: string | null;
+  timezone?: string | null;
+}
+
+export interface WeatherCurrent {
+  temperature_c?: number | null;
+  humidity_pct?: number | null;
+  weather_code?: number | null;
+  condition: string;
+}
+
+export interface WeatherDailyItem {
+  date: string;
+  condition: string;
+  temp_max_c?: number | null;
+  temp_min_c?: number | null;
+  precipitation_prob_pct?: number | null;
+}
+
+export interface WeatherResponse {
+  location: WeatherLocation;
+  current: WeatherCurrent;
+  daily: WeatherDailyItem[];
+  provider: string;
+}
+
+
