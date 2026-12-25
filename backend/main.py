@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 import config
-from backend.routers import auth, chat, trips, sessions, geocode
+from backend.routers import auth, chat, trips, sessions, geocode, providers
 from databases import (
     geocode_cache_collection,
     mongo_client,
@@ -58,6 +58,7 @@ app.include_router(chat.router)
 app.include_router(trips.router)
 app.include_router(sessions.router)
 app.include_router(geocode.router)
+app.include_router(providers.router)
 
 
 @app.get("/health", tags=["system"])
