@@ -36,7 +36,7 @@ flowchart TD
   - `GET /api/sessions`, `GET /api/sessions/{session_id}`, `POST /api/sessions`, `DELETE /api/sessions/{session_id}` ([`backend/routers/sessions.py`](backend/routers/sessions.py)) — user-scoped persistent chat sessions.
   - `GET /api/geocode`, `POST /api/geocode/batch` ([`backend/routers/geocode.py`](backend/routers/geocode.py)) — region-validated geocoding with persistent MongoDB cache (`geocode_cache`) and authenticated trip coordinate write-back.
   - `GET /api/providers/weather` ([`backend/routers/providers.py`](backend/routers/providers.py)) — authenticated live current weather + multi-day forecast endpoint backed by [`providers/weather.py`](providers/weather.py).
-  - `GET /health` ([`backend/main.py`](backend/main.py)) — health probe; FastAPI `lifespan` pings MongoDB, creates indexes, and closes `mongo_client` cleanly on shutdown.
+  - `GET /health` ([`backend/main.py`](backend/main.py)) — health probe; FastAPI `lifespan` pings MongoDB, creates indexes, closes `mongo_client` cleanly on shutdown, and serves `frontend/dist/` PWA/SPA assets (with `no-cache` on `/sw.js`) when present without shadowing `/api/*`.
 - **Agent Tool Registry (`ai_agent.py` — 11 tools)**:
   - Trip management: `outer_trip`, `get_itinerary`, `update_itinerary` (plus internal spatial clustering & budget/stay/dining generation via `generate_itinerary`), scoped to the authenticated user context with anti-spoofing guards.
   - Places & routing (`providers/maps.py`): `find_places`, `find_hotels`, `find_restaurants`, `find_nearby`, `get_place_details`, `get_current_location`, `get_directions`.
@@ -45,7 +45,7 @@ flowchart TD
   - Collections: `users`, `refresh_tokens` (TTL-indexed), `trips`, `sessions`, and `geocode_cache`.
 - **Frontend Mobile Travel Buddy PWA (`frontend/`)**:
   - React 19, TypeScript, Vite 8, Tailwind CSS v4, Leaflet.
-  - Token refresh in memory + user-scoped `localStorage` keys + full client cache/state teardown on sign-out.
+  - Token refresh in memory + user-scoped `localStorage` keys (sessions + read-only offline trip snapshots) + full client cache/state teardown on sign-out.
   - Standalone `manifest.webmanifest`, bespoke compass `favicon.svg`, `192x192` / `512x512` / maskable PNG icons, static-only versioned Service Worker (`traventure-shell-v1`, network-only for `/api/*`), offline/poor-signal banner, `beforeinstallprompt` install button, `< 768px` bottom navigation (`Itinerary`, `Map`, `Chat`, `Weather`), slide-over `SessionsSidebar` drawer, and live `WeatherQuickCheck`.
 
 ---
@@ -102,7 +102,7 @@ npm install
 npm run dev
 ```
 
-For production preview, PWA Service Worker testing, and Nginx HTTPS reverse-proxy deployment (required since [`Dockerfile`](Dockerfile) serves only the FastAPI API), see [`docs/standalone_pwa_deploy.md`](docs/standalone_pwa_deploy.md).
+For production preview, PWA Service Worker testing, single-container [`Dockerfile`](Dockerfile) builds (`node:22-alpine` + `python:3.12-slim`), and HTTPS deployment notes, see [`docs/standalone_pwa_deploy.md`](docs/standalone_pwa_deploy.md).
 
 ---
 

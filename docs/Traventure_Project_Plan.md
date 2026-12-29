@@ -35,9 +35,9 @@ flowchart TD
 
 ## Remaining Roadmap & Future Expansion
 
-### Near-Term Operational / Polish Items
-- **Production HTTPS Deployment**: Front FastAPI (`Dockerfile` / `uvicorn`) and `frontend/dist` with an HTTPS reverse proxy (`AUTH_COOKIE_SECURE=true`, `ALLOWED_ORIGINS`, `JWT_SECRET`, MongoDB Atlas allowlist — see [`docs/standalone_pwa_deploy.md`](./standalone_pwa_deploy.md)).
-- **User-Scoped Offline Itinerary Snapshot (Optional)**: Cache active itinerary read views per authenticated `user_id` with guaranteed teardown on sign-out for zero-signal transit access.
+### Operational & Optional Items
+- **HTTPS Hosting Configuration**: Deploy the multi-stage [`Dockerfile`](../Dockerfile) onto an HTTPS PaaS host (`Render`, `Railway`, `Cloud Run`, `Fly.io`) or Nginx VPS with `AUTH_COOKIE_SECURE=true`, `ALLOWED_ORIGINS`, `JWT_SECRET`, and MongoDB Atlas allowlist (see [`docs/standalone_pwa_deploy.md`](./standalone_pwa_deploy.md)).
+- **User-Scoped Offline Itinerary Snapshot**: Implemented in `frontend/src/App.tsx` + `ItineraryPanel.tsx` (`traventure_trips:${userId}` / `traventure_trip_details:${userId}` wiped cleanly on sign-out, keeping Service Worker `/api/*` strictly network-only).
 - **Clean Architecture Boundary with `mean_mini`**: Keep standalone `TraVentureAI` decoupled while selectively planning future capability alignment (stay clustering, dining zones, weather, mapping).
 
 ### Longer-Term Product Extensions

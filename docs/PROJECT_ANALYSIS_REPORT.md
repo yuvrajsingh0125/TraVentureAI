@@ -37,11 +37,11 @@ All legacy Streamlit and ElevenLabs task/calling prototypes have been removed in
 
 ---
 
-## Current Operational Gaps & Next Opportunities
+## Current Operational & Architecture Notes
 
-1. **Deployment Packaging (`Dockerfile` API-Only)**:
-   - `Dockerfile` runs only `uvicorn backend.main:app` on `:8000`; it does not bundle Nginx or serve `frontend/dist/`. Production deployments need an HTTPS reverse proxy (or split-origin CDN/API setup with `VITE_API_BASE_URL`, `AUTH_COOKIE_SECURE=true`, and `ALLOWED_ORIGINS`) as detailed in [`docs/standalone_pwa_deploy.md`](./standalone_pwa_deploy.md).
-2. **Offline Read-Only Trip Access (Optional Enhancement)**:
-   - Currently `/api/*` stays strictly network-only so cached auth/trip data cannot bleed across accounts on shared devices. If offline itinerary reading during transit is desired later, trips should be stored under a user-scoped client cache explicitly cleared on sign-out.
+1. **Single-Container Deployment (`Dockerfile` + `backend/main.py`)**:
+   - Multi-stage `Dockerfile` builds `frontend/dist/` and FastAPI serves both the SPA/PWA assets (`Cache-Control: no-cache` on `/sw.js`) and `/api/*` on one origin using `${PORT:-8000}` and `--proxy-headers` for HTTPS PaaS hosts (Render, Railway, Cloud Run, Fly.io).
+2. **Offline Read-Only Trip Access**:
+   - Service Worker `/api/*` stays strictly network-only across accounts, while `App.tsx` maintains user-scoped read-only trip snapshots (`traventure_trips:${userId}`, `traventure_trip_details:${userId}`) wiped cleanly on sign-out and `401` resets.
 3. **Optional Selective `mean_mini` Integration**:
    - Standalone `TraVentureAI` on `master` can serve as a reference or backend service without reintroducing brittle iframe/proxy coupling to `mean_mini`.

@@ -82,7 +82,7 @@ Configured via `EFFECTIVE_MONGO_URI = MONGO_URI or MONGODB_URI` and database `MO
 
 ---
 
-## Deployment Prerequisites
+## Deployment Readiness
 
-1. Deploy FastAPI (`uvicorn backend.main:app` via [`Dockerfile`](../Dockerfile)) behind an **HTTPS reverse proxy** serving `frontend/dist/` at `/` and proxying `/api/` to `uvicorn` (see [`docs/standalone_pwa_deploy.md`](./standalone_pwa_deploy.md)).
-2. Configure production secrets/env vars: strong `JWT_SECRET`, `AUTH_COOKIE_SECURE=true`, production `ALLOWED_ORIGINS`, MongoDB Atlas URI/network allowlist, and provider keys (`GEMINI_API_KEY`, `MAPS_DEMO`, optional `OPENWEATHER_API_KEY`).
+1. Single-container [`Dockerfile`](../Dockerfile) builds `frontend/dist/` and runs `uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers`, serving both `/api/*` and PWA/SPA static assets (`Cache-Control: no-cache` on `/sw.js`) on one origin (see [`docs/standalone_pwa_deploy.md`](./standalone_pwa_deploy.md)).
+2. Configure production secrets/env vars on the HTTPS PaaS/host: strong `JWT_SECRET`, `AUTH_COOKIE_SECURE=true`, production `ALLOWED_ORIGINS`, MongoDB Atlas URI/network allowlist, and provider keys (`GEMINI_API_KEY`, `MAPS_DEMO`, optional `OPENWEATHER_API_KEY`).

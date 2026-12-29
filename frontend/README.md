@@ -9,7 +9,7 @@ React 19 + TypeScript + Vite 8 + Tailwind CSS v4 frontend for standalone **TraVe
 - **Authentication & Account Isolation ([`src/api.ts`](src/api.ts), [`src/components/AuthScreen.tsx`](src/components/AuthScreen.tsx), [`src/App.tsx`](src/App.tsx))**:
   - In-memory short-lived JWT access token (`Bearer`) paired with an `HttpOnly` rotating refresh cookie (`/api/auth/refresh`, `credentials: 'include'`).
   - Automatic single-flight refresh on `401` and forced sign-out callback on expired/revoked sessions.
-  - Per-user namespaced `localStorage` keys (`traventure_sessions:${userId}`, `traventure_active_session:${userId}`), `<AuthenticatedWorkspace key={user.id} />` remounting on user switches, and explicit client geocode cache teardown (`clearClientGeoCache()`) on sign-out.
+  - Per-user namespaced `localStorage` keys (`traventure_sessions:${userId}`, `traventure_active_session:${userId}`, `traventure_trips:${userId}`, `traventure_trip_details:${userId}`) for offline read-only trip snapshots, `<AuthenticatedWorkspace key={user.id} />` remounting on user switches, and explicit cache/snapshot teardown (`clearClientGeoCache()`, `clearUserBrowserStorage()`) on sign-out.
 - **PWA Shell & Caching Boundary ([`public/manifest.webmanifest`](public/manifest.webmanifest), [`public/sw.js`](public/sw.js), [`index.html`](index.html), [`src/main.tsx`](src/main.tsx))**:
   - Standalone Web App Manifest with bespoke compass [`favicon.svg`](public/favicon.svg) and PNG icons (`icon-192.png`, `icon-512.png`, `icon-maskable-512.png`), plus `theme-color`, Apple touch meta tags, and `viewport-fit=cover`.
   - Versioned Service Worker (`traventure-shell-v1`) registered only in production builds (`import.meta.env.PROD`).

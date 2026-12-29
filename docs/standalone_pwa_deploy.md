@@ -74,14 +74,25 @@ Open `http://localhost:4173` in Chrome/Chromium.
 
 ---
 
-## 4. Production HTTPS Reverse-Proxy Setup
+## 4. Production HTTPS Deployment
 
-PWA installability and production Service Worker registration require **HTTPS**. Serving `frontend/dist/` and `/api/*` behind one HTTPS reverse proxy avoids split-origin cookie/CORS issues (leave `VITE_API_BASE_URL` unset at build time):
+PWA installability and production Service Worker registration require **HTTPS**.
+
+### Option A: Single-Container Multi-Stage Docker (Recommended for PaaS)
+The root [`Dockerfile`](../Dockerfile) builds `frontend/dist` with Node (`VITE_API_BASE_URL` unset) and serves both the PWA shell and `/api/*` from FastAPI (`uvicorn --port ${PORT:-8000} --proxy-headers`, with `Cache-Control: no-cache` on `/sw.js`). On HTTPS-terminating hosts (Render, Railway, Fly.io, Cloud Run):
 
 - Set production backend environment variables:
   - `JWT_SECRET=<strong-random-32+-bytes>`
   - `AUTH_COOKIE_SECURE=true`
   - `ALLOWED_ORIGINS=https://your-domain.example`
+  - `MONGO_URI` (or `MONGODB_*`) and provider keys (`GEMINI_API_KEY`, `MAPS_DEMO`, optional `OPENWEATHER_API_KEY`)
+
+```bash
+docker build -t traventureai .
+docker run --env-file .env -e AUTH_COOKIE_SECURE=true -p 8000:8000 traventureai
+```
+
+### Option B: Nginx HTTPS Reverse Proxy (Bare VPS)
 - Build the frontend cleanly without a hardcoded API host:
   ```bash
   cd frontend && npm ci && npm run build
