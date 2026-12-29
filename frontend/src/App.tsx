@@ -315,6 +315,8 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({
       const cachedDetail = loadSavedTripDetail(user.id, tripId);
       if (cachedDetail) {
         setActiveTrip(cachedDetail);
+      } else {
+        setActiveTrip((prev) => (prev?._id === tripId ? prev : null));
       }
 
       if (!navigator.onLine) {
