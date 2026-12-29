@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+!.env.example
+.linuxenv
+.agents
+.delegateai
+graphify-out
+__pycache__
+*.py[cod]
+frontend/node_modules
+frontend/dist
+docs
+tests
+scripts

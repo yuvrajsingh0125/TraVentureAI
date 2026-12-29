@@ -1,7 +1,10 @@
 from contextlib import asynccontextmanager
 import logging
-from fastapi import FastAPI
+import os
+from pathlib import Path
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 import config
 from backend.routers import auth, chat, trips, sessions, geocode, providers
@@ -64,3 +67,46 @@ app.include_router(providers.router)
 @app.get("/health", tags=["system"])
 def health_check():
     return {"status": "ok", "service": "traventure-backend"}
+
+
+_DEFAULT_DIST_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
+
+def _get_dist_dir() -> Path:
+    override = os.getenv("FRONTEND_DIST_DIR")
+    return Path(override) if override else _DEFAULT_DIST_DIR
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_spa_or_asset(full_path: str):
+    """Serve built frontend/dist PWA assets and SPA fallback without shadowing /api/*."""
+    if full_path == "api" or full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    dist_dir = _get_dist_dir().resolve()
+    index_file = dist_dir / "index.html"
+    if not index_file.is_file():
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    clean_rel = full_path.lstrip("/")
+    if not clean_rel:
+        return FileResponse(index_file)
+
+    candidate = (dist_dir / clean_rel).resolve()
+    try:
+        candidate.relative_to(dist_dir)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    if candidate.is_file():
+        if clean_rel == "sw.js":
+            return FileResponse(
+                candidate,
+                headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+            )
+        return FileResponse(candidate)
+
+    if clean_rel.startswith("assets/"):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    return FileResponse(index_file)
