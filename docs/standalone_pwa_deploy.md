@@ -1,6 +1,6 @@
 # TraVentureAI Standalone PWA — Local Smoke Test & Deployment Guide
 
-This guide covers running standalone **TraVentureAI** (`feat/standalone-auth-pwa`) locally with authentication and Service Worker checks, and deploying `frontend/dist/` + FastAPI behind an HTTPS reverse proxy.
+This guide covers running standalone **TraVentureAI** (`master` / standalone PWA build) locally with authentication and Service Worker checks, and deploying `frontend/dist/` + FastAPI behind an HTTPS reverse proxy.
 
 ---
 

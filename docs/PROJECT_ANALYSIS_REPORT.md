@@ -2,41 +2,46 @@
 
 ## Repository Snapshot
 
-TraVentureAI is a Streamlit application backed by MongoDB Atlas and Google AI Studio (Gemini 3.1 Flash-Lite via the OpenAI-compatible API). The codebase has shifted from its early task-delegation foundation to active travel assistant functionality. Trip creation, automated itinerary generation, and itinerary retrieval are now working end-to-end.
+**TraVentureAI** (`master`) is a standalone full-stack AI travel planner and Mobile Travel Buddy PWA built with **FastAPI**, **MongoDB Atlas**, **Google AI Studio (`gemini-3.1-flash-lite`)**, **Google Places/Routes**, **OpenWeather / Open-Meteo**, and **React 19 + TypeScript + Vite 8 + Tailwind CSS v4 + Leaflet**.
+
+All legacy Streamlit and ElevenLabs task/calling prototypes have been removed in favor of an authenticated web/PWA workspace.
+
+---
 
 ## What Works Today
 
-- **Conversational Trip Creation (`outer_trip`):** Plain-text trip requests are parsed by the LLM and dispatched to the `outer_trip` tool. Supports retry idempotency via optional `trip_id` (skipping duplicate document creation) and tags documents with `user_id: "default"`.
-- **Automated Itinerary Generation (`generate_itinerary`):** `outer_trip` saves trip metadata to MongoDB Atlas (`traventureai.trips`) and automatically calls `generate_itinerary`, which includes internal retry backoff, generates structured daily plans (`activities` and `stops`), and persists them directly into the trip document with completion status.
-- **Itinerary Retrieval (`get_itinerary`):** Users can query for existing trips by destination and optional title, or list all trips across the database when called with no arguments. Supports single-trip retrieval, friendly multi-trip disambiguation, and not-found fallbacks with channel-agnostic plain structured text formatting and serialized string Trip IDs.
-- **Itinerary Modification (`update_itinerary`):** Granular, atomic updates to trip documents in MongoDB Atlas (`add`, `remove`, `modify` targeting daily activities/stops via array indices and `$[elem]` array filters, and `update_field` for top-level metadata with automatic numeric conversion).
-- **Grounded System Prompt:** Dedicated travel planning persona and strict operational guardrails (mandatory Read-Before-Write protocol, exact `trip_id` usage, no hallucinated live data, single active trip rule) active in the agent loop.
-- **Places & Routes Integration (`providers/maps.py`):** Fully isolated provider layer interfacing with Google Places API (New) and Routes API (New). Enables real-time place search, hotel discovery with ratings/links, restaurant recommendations, nearby lookups, and transit time/distance calculations across 5 registered tools (`find_places`, `find_hotels`, `find_restaurants`, `find_nearby`, `get_directions`).
-- **Two-Way Agentic Tool Loop:** Robust Chat Completions tool calling loop with `tool_call_id` linkage, tool result passing, and recursive assistant completion.
-- **Dynamic Tool Registry:** Clean registry pattern mapping 8 tool schemas to python functions in `ai_agent.py`.
-- **Database Architecture:** MongoDB Atlas connection with Atlas SRV DNS fixes and dedicated `traventureai` database with `trips` collection.
-- **Legacy Cleanup:** Outdated task execution and outbound call workflows have been isolated/stubbed to avoid cluttering travel development.
+- **Fail-Closed Authentication & Strict Multi-User Isolation (`backend/auth.py`, `backend/routers/auth.py`)**:
+  - `scrypt` password hashing, short-lived memory HS256 JWT access tokens, and rotating `HttpOnly` (`SameSite=lax`) refresh cookies with reuse detection (`refresh_tokens` TTL index).
+  - All `/api/trips`, `/api/sessions`, `/api/chat`, `/api/geocode`, `/api/providers/weather`, and `ai_agent.py` tools enforce `Depends(get_current_user)` and strict `user_id` ownership checks (no `"default"` user fallback, anti-spoofing filters).
+- **Conversational Trip Creation (`outer_trip` → `generate_itinerary`)**:
+  - Captures trip parameters (`destination`, `duration`, optional `origin`, `budget`, `dates`, `title`) and builds return-friendly spatially clustered day-by-day plans (`activities`, `stops`), `budgetBreakdown`, `recommendedStays` (honest `priceLevel`, ratings, review counts, links — no fabricated room rates), and `diningOptions`.
+  - Supports retry idempotency when passing `trip_id`.
+- **Itinerary Retrieval & Atomic Modification (`get_itinerary`, `update_itinerary`)**:
+  - Scoped to the authenticated `user_id`, allowlisting lookup keys and enforcing `_EDITABLE_TRIP_FIELDS` + day index bounds before updating MongoDB (`trips`).
+- **Maps, Routing & Geocoding (`providers/maps.py`, `backend/routers/geocode.py`)**:
+  - 7 maps/location tools (`find_places`, `find_hotels`, `find_restaurants`, `find_nearby`, `get_place_details`, `get_current_location`, `get_directions`) using selective Google Places/Routes `X-Goog-FieldMask` headers.
+  - Interactive Leaflet `MapCanvas.tsx` backed by `/api/geocode` and `/api/geocode/batch` with region homonym validation and persistent `geocode_cache` in MongoDB.
+- **Weather Provider & Live Quick-Check (`providers/weather.py`, `backend/routers/providers.py`)**:
+  - Current weather conditions + 5-to-16 day forecasts powered by OpenWeather with automatic Open-Meteo fallback, exposed to both the AI agent (`get_weather`) and UI (`GET /api/providers/weather` → `WeatherQuickCheck.tsx`).
+- **Mobile Travel Buddy PWA (`frontend/`)**:
+  - Valid standalone `manifest.webmanifest`, bespoke compass `favicon.svg` and PNG icons (`192x192`, `512x512`, `maskable`), static-only versioned Service Worker (`traventure-shell-v1`) keeping all `/api/*` requests network-only, `online`/`offline` banner, `beforeinstallprompt` install button, `< 768px` 4-tab bottom navigation (`Itinerary`, `Map`, `Chat`, `Weather`), and slide-over `SessionsSidebar` drawer.
 
-## Main Gaps Relative to the Traventure Plan
+---
 
-- **Domain-Specific UI:** The Streamlit interface still uses legacy page names (`Save Tasks`) rather than a dedicated trip dashboard, itinerary visualizer, and map-integrated planner view.
-- **Active Trip Context / Memory:** Conversation history currently lives in Streamlit session state and resets on app restart; no persistent active trip context or Redis working memory.
-- **Live Booking & Weather:** Real-time booking systems and weather forecasts are not yet integrated.
+## Previously Identified Gaps Now Closed
 
-## Architectural Observations
+- ~~Streamlit single-session UI & stale prototype stubs~~ → Replaced with FastAPI + React 19 + Leaflet interactive split-screen & mobile PWA UI (`app.py`, `caller_agent.py`, `pages/` deleted).
+- ~~No authentication (`user_id: "default"`)~~ → Replaced with full registration/login/refresh/logout and verified per-user MongoDB isolation (`tests/test_auth_isolation.py`).
+- ~~Weather missing~~ → Implemented `providers/weather.py`, `get_weather` tool, `/api/providers/weather`, and `WeatherQuickCheck.tsx`.
+- ~~Missing FastAPI lifecycle cleanup~~ → Added FastAPI `lifespan` index creation, Atlas ping check, and `mongo_client.close()`.
 
-- **Clean Provider Abstraction:** Encapsulating Google Places and Routes inside `providers/maps.py` keeps `ai_agent.py` independent of specific external APIs, enabling easy provider swapping.
-- **Cost & Token Optimization:** Selective `X-Goog-FieldMask` headers request only critical fields (`displayName`, `rating`, `userRatingCount`, `formattedAddress`, `location`, `googleMapsUri`, `websiteUri`), minimizing billed fields and LLM context overhead.
-- **Clean Tool Chaining:** Chaining `outer_trip` → `generate_itinerary` internally without forcing intermediate LLM interactions keeps the user confirmation flow simple and reliable.
-- **Channel-Agnostic Tools:** Formatting tool output as clean plain structured text rather than UI-specific markdown/emojis prevents abstraction leaks across different potential channels (voice, chat, WhatsApp).
-- **Nested Itinerary Model:** Keeping `tripPlan` embedded within the trip document matches document database strengths and simplifies queries.
-- **Provider Isolation:** LLM interactions remain provider-agnostic through the standard OpenAI-compatible client interface, facilitating easy model switching.
+---
 
-## Recommended Next Steps
+## Current Operational Gaps & Next Opportunities
 
-1. **Rename/Refactor UI:** Transition `save_tasks.py` into a travel-specific trip planner page with dedicated itinerary cards and map views.
-2. **Interactive Map / UI Widgets:** Render hotel and place cards with direct map links in the Streamlit UI.
-
-## Summary
-
-The repository has established its core travel toolchain: trip creation (`outer_trip`), automated itinerary generation (`generate_itinerary`), itinerary retrieval (`get_itinerary`), and itinerary modification (`update_itinerary`) are implemented and registered. The next phase focuses on grounding the conversational loop with an explicit system prompt and integrating external travel providers.
+1. **Deployment Packaging (`Dockerfile` API-Only)**:
+   - `Dockerfile` runs only `uvicorn backend.main:app` on `:8000`; it does not bundle Nginx or serve `frontend/dist/`. Production deployments need an HTTPS reverse proxy (or split-origin CDN/API setup with `VITE_API_BASE_URL`, `AUTH_COOKIE_SECURE=true`, and `ALLOWED_ORIGINS`) as detailed in [`docs/standalone_pwa_deploy.md`](./standalone_pwa_deploy.md).
+2. **Offline Read-Only Trip Access (Optional Enhancement)**:
+   - Currently `/api/*` stays strictly network-only so cached auth/trip data cannot bleed across accounts on shared devices. If offline itinerary reading during transit is desired later, trips should be stored under a user-scoped client cache explicitly cleared on sign-out.
+3. **Optional Selective `mean_mini` Integration**:
+   - Standalone `TraVentureAI` on `master` can serve as a reference or backend service without reintroducing brittle iframe/proxy coupling to `mean_mini`.
