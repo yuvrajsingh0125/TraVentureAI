@@ -56,7 +56,7 @@ const OfflineBanner: React.FC = () => (
   >
     <WifiOff className="w-3.5 h-3.5 text-amber-700 shrink-0" />
     <span className="truncate font-medium">
-      Offline — cached shell &amp; local chats stay available; AI chat, map tiles, and live weather need a connection.
+      Offline — cached shell, local chats &amp; saved trip snapshots stay available (read-only); AI chat, edits, map tiles &amp; live weather need a connection.
     </span>
   </div>
 );
@@ -69,17 +69,94 @@ function activeSessionStorageKey(userId: string): string {
   return `traventure_active_session:${userId}`;
 }
 
+function tripsStorageKey(userId: string): string {
+  return `traventure_trips:${userId}`;
+}
+
+function tripDetailsStorageKey(userId: string): string {
+  return `traventure_trip_details:${userId}`;
+}
+
 function clearUserBrowserStorage(userId?: string): void {
   try {
     if (userId) {
       localStorage.removeItem(sessionsStorageKey(userId));
       localStorage.removeItem(activeSessionStorageKey(userId));
+      localStorage.removeItem(tripsStorageKey(userId));
+      localStorage.removeItem(tripDetailsStorageKey(userId));
     }
     localStorage.removeItem('traventure_sessions');
     localStorage.removeItem('traventure_sessions_v1');
     localStorage.removeItem('traventure_active_session');
   } catch {
     // Ignore storage errors
+  }
+}
+
+function loadSavedTrips(userId: string): TripSummary[] {
+  try {
+    const raw = localStorage.getItem(tripsStorageKey(userId));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {
+    console.warn('Failed to load cached trips:', e);
+  }
+  return [];
+}
+
+function loadSavedTripDetailsMap(userId: string): Record<string, TripDetail> {
+  try {
+    const raw = localStorage.getItem(tripDetailsStorageKey(userId));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, TripDetail>;
+      }
+    }
+  } catch (e) {
+    console.warn('Failed to load cached trip details:', e);
+  }
+  return {};
+}
+
+function loadSavedTripDetail(userId: string, tripId: string | null | undefined): TripDetail | null {
+  if (!tripId) return null;
+  return loadSavedTripDetailsMap(userId)[tripId] || null;
+}
+
+function saveTripsSnapshot(userId: string, list: TripSummary[]): void {
+  try {
+    localStorage.setItem(tripsStorageKey(userId), JSON.stringify(list));
+    const validIds = new Set(list.map((t) => t._id));
+    const details = loadSavedTripDetailsMap(userId);
+    const pruned: Record<string, TripDetail> = {};
+    for (const [id, detail] of Object.entries(details)) {
+      if (validIds.has(id)) pruned[id] = detail;
+    }
+    localStorage.setItem(tripDetailsStorageKey(userId), JSON.stringify(pruned));
+  } catch (e) {
+    console.warn('Failed to save cached trips snapshot:', e);
+  }
+}
+
+function saveTripDetailSnapshot(userId: string, detail: TripDetail): void {
+  try {
+    const details = loadSavedTripDetailsMap(userId);
+    details[detail._id] = detail;
+    localStorage.setItem(tripDetailsStorageKey(userId), JSON.stringify(details));
+  } catch (e) {
+    console.warn('Failed to save cached trip detail:', e);
+  }
+}
+
+function removeTripSnapshot(userId: string, tripId: string): void {
+  try {
+    const nextList = loadSavedTrips(userId).filter((t) => t._id !== tripId);
+    saveTripsSnapshot(userId, nextList);
+  } catch {
+    // Ignore storage cleanup errors
   }
 }
 
@@ -150,9 +227,19 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({
   const [itineraryViewMode, setItineraryViewMode] = useState<'timeline' | 'map'>('timeline');
   const [isWeatherOpen, setIsWeatherOpen] = useState<boolean>(false);
 
-  const [trips, setTrips] = useState<TripSummary[]>([]);
-  const [activeTripId, setActiveTripId] = useState<string | null>(null);
-  const [activeTrip, setActiveTrip] = useState<TripDetail | null>(null);
+  const [trips, setTrips] = useState<TripSummary[]>(() => loadSavedTrips(user.id));
+  const [activeTripId, setActiveTripId] = useState<string | null>(() => {
+    const savedSessions = loadSavedSessions(user.id);
+    const savedSessId = loadSavedActiveSessionId(user.id, savedSessions);
+    const target = savedSessions.find((s) => s.id === savedSessId) || savedSessions[0];
+    return target?.activeTripId || null;
+  });
+  const [activeTrip, setActiveTrip] = useState<TripDetail | null>(() => {
+    const savedSessions = loadSavedSessions(user.id);
+    const savedSessId = loadSavedActiveSessionId(user.id, savedSessions);
+    const target = savedSessions.find((s) => s.id === savedSessId) || savedSessions[0];
+    return loadSavedTripDetail(user.id, target?.activeTripId);
+  });
 
   const [isLoadingChat, setIsLoadingChat] = useState<boolean>(false);
   const [isLoadingTrips, setIsLoadingTrips] = useState<boolean>(false);
@@ -225,16 +312,31 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({
         );
       }
 
+      const cachedDetail = loadSavedTripDetail(user.id, tripId);
+      if (cachedDetail) {
+        setActiveTrip(cachedDetail);
+      }
+
+      if (!navigator.onLine) {
+        setIsLoadingDetail(false);
+        return;
+      }
+
       try {
         const detail = await fetchTripDetail(tripId);
         setActiveTrip(detail);
+        saveTripDetailSnapshot(user.id, detail);
       } catch (err) {
-        console.error('Failed to load trip detail:', err);
+        if (!cachedDetail) {
+          console.error('Failed to load trip detail:', err);
+        } else {
+          setSyncStatus('offline');
+        }
       } finally {
         setIsLoadingDetail(false);
       }
     },
-    [persistSessionRemote]
+    [persistSessionRemote, user.id]
   );
 
   const loadTrips = useCallback(
@@ -243,6 +345,7 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({
       try {
         const list = await fetchTrips();
         setTrips(list);
+        saveTripsSnapshot(user.id, list);
 
         if (preferredTripId && list.some((t) => t._id === preferredTripId)) {
           await selectTrip(preferredTripId, false);
@@ -251,17 +354,24 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({
           setActiveTripId(null);
         }
       } catch (err) {
-        console.error('Failed to fetch trips:', err);
+        console.warn('Failed to fetch trips, using user-scoped offline snapshot:', err);
+        const cachedList = loadSavedTrips(user.id);
+        setTrips(cachedList);
+        setSyncStatus('offline');
+        if (preferredTripId && cachedList.some((t) => t._id === preferredTripId)) {
+          await selectTrip(preferredTripId, false);
+        }
       } finally {
         setIsLoadingTrips(false);
       }
     },
-    [selectTrip]
+    [selectTrip, user.id]
   );
 
   const handleDeleteTrip = useCallback(
     async (tripId: string) => {
       await deleteTrip(tripId);
+      removeTripSnapshot(user.id, tripId);
 
       const remainingTrips = trips.filter((t) => t._id !== tripId);
       setTrips(remainingTrips);
@@ -297,17 +407,18 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({
         })
       );
     },
-    [activeTripId, activeSessionId, selectTrip, trips, persistSessionRemote]
+    [activeTripId, activeSessionId, selectTrip, trips, persistSessionRemote, user.id]
   );
 
   const handleUpdateTripPlan = useCallback(
     async (tripId: string, updatedPlan: DayPlan[]) => {
       const savedTrip = await updateTripPlan(tripId, updatedPlan);
+      saveTripDetailSnapshot(user.id, savedTrip);
       if (activeTripId === tripId) {
         setActiveTrip(savedTrip);
       }
     },
-    [activeTripId]
+    [activeTripId, user.id]
   );
 
   useEffect(() => {
@@ -760,7 +871,8 @@ const AuthenticatedWorkspace: React.FC<WorkspaceProps> = ({
               onSelectTrip={(id) => void selectTrip(id, false)}
               onRefresh={() => loadTrips(activeTripId || undefined)}
               onDeleteTrip={handleDeleteTrip}
-              onUpdateTripPlan={handleUpdateTripPlan}
+              onUpdateTripPlan={isOnline ? handleUpdateTripPlan : undefined}
+              isOffline={!isOnline}
             />
           </section>
 

@@ -49,6 +49,7 @@ interface ItineraryPanelProps {
   onRefresh: () => Promise<void>;
   onDeleteTrip: (tripId: string) => Promise<void> | void;
   onUpdateTripPlan?: (tripId: string, tripPlan: DayPlan[]) => Promise<void>;
+  isOffline?: boolean;
 }
 
 interface EditingItemState {
@@ -195,6 +196,7 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
   onRefresh,
   onDeleteTrip,
   onUpdateTripPlan,
+  isOffline = false,
 }) => {
   const [internalViewMode, setInternalViewMode] = useState<'timeline' | 'map'>('timeline');
   const viewMode = controlledViewMode ?? internalViewMode;
@@ -563,6 +565,12 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
             </div>
           )}
 
+          {isOffline && activeTrip && (
+            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold">
+              Offline Snapshot (Read-Only)
+            </span>
+          )}
+
           {activeTripId && (
             <button
               type="button"
@@ -570,9 +578,9 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                 setDeleteError(null);
                 setShowDeleteModal(true);
               }}
-              disabled={isLoadingTrips || isLoadingDetail || isDeleting}
+              disabled={isLoadingTrips || isLoadingDetail || isDeleting || isOffline}
               className="p-1.5 rounded-lg border border-stone-200 hover:border-rose-300 hover:bg-rose-50 text-stone-500 hover:text-rose-600 transition-colors cursor-pointer disabled:opacity-50"
-              title="Delete Active Itinerary"
+              title={isOffline ? 'Reconnect to delete itinerary' : 'Delete Active Itinerary'}
               aria-label="Delete Active Itinerary"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -582,9 +590,9 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
           <button
             type="button"
             onClick={onRefresh}
-            disabled={isLoadingTrips || isLoadingDetail}
+            disabled={isLoadingTrips || isLoadingDetail || isOffline}
             className="p-1.5 rounded-lg border border-stone-200 hover:bg-stone-50 text-stone-600 hover:text-stone-900 transition-colors cursor-pointer disabled:opacity-50"
-            title="Refresh Trips and Plan from Atlas"
+            title={isOffline ? 'Reconnect to refresh from Atlas' : 'Refresh Trips and Plan from Atlas'}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoadingTrips || isLoadingDetail ? 'animate-spin text-amber-600' : ''}`} />
           </button>
