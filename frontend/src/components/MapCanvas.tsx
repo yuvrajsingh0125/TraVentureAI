@@ -8,8 +8,8 @@ import {
   Utensils,
   BedDouble,
 } from 'lucide-react';
-import type { TripDetail, GeocodeResult, GeocodeBatchResponse } from '../types';
-import { batchGeocode } from '../api';
+import type { TripDetail, GeocodeResult } from '../types';
+import { batchGeocode, clientCoordCache, inflightGeocodeBatch } from '../api';
 
 interface MapCanvasProps {
   trip: TripDetail;
@@ -28,12 +28,7 @@ interface MappedPlace {
   source: string;
 }
 
-// Persistent client-side cache & in-flight deduplication (survives Timeline <-> Map toggles & StrictMode double mounts)
-const _CLIENT_COORD_CACHE = new Map<
-  string,
-  { results: Record<string, GeocodeResult | null>; destinationCoords: GeocodeResult | null }
->();
-const _INFLIGHT_BATCH = new Map<string, Promise<GeocodeBatchResponse>>();
+// Cache maps live in ../api so sign-out can clear them cleanly
 
 // Day color palette (consistent with TraVenture styling)
 const DAY_COLORS = [
@@ -73,10 +68,10 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
   const [selectedDay, setSelectedDay] = useState<number | null>(null); // null = all days
   const [showDiningLayer, setShowDiningLayer] = useState<boolean>(true);
   const [showStaysLayer, setShowStaysLayer] = useState<boolean>(true);
-  const [coordinatesMap, setCoordinatesMap] = useState<Record<string, GeocodeResult | null>>({});
-  const [destinationCoords, setDestinationCoords] = useState<GeocodeResult | null>(trip.destinationCoords || null);
-  const [isLoadingCoords, setIsLoadingCoords] = useState<boolean>(false);
-  const [geocodeError, setGeocodeError] = useState<string | null>(null);
+  const [fetchedCoordsMap, setFetchedCoordsMap] = useState<Record<string, GeocodeResult | null>>({});
+  const [fetchedDestCoords, setFetchedDestCoords] = useState<GeocodeResult | null>(null);
+  const [resolvedCacheKey, setResolvedCacheKey] = useState<string | null>(null);
+  const [errorForKey, setErrorForKey] = useState<{ key: string; message: string } | null>(null);
 
   // Extract inline coordinates already saved in MongoDB + identify only places that still need resolution
   const { inlineCoords, missingPlaces } = useMemo(() => {
@@ -102,67 +97,55 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
     return { inlineCoords: inline, missingPlaces: missing };
   }, [trip]);
 
-  // Load coordinates instantly from inline trip JSON / client cache, calling batchGeocode ONLY for missing places
+  const cacheKey = `${trip._id}::${missingPlaces.join('|')}`;
+  const cachedEntry = missingPlaces.length > 0 ? clientCoordCache.get(cacheKey) : undefined;
+
+  const coordinatesMap = useMemo(
+    () => ({ ...(cachedEntry?.results || {}), ...fetchedCoordsMap, ...inlineCoords }),
+    [cachedEntry, fetchedCoordsMap, inlineCoords]
+  );
+  const destinationCoords = trip.destinationCoords || cachedEntry?.destinationCoords || fetchedDestCoords;
+  const isLoadingCoords = missingPlaces.length > 0 && !cachedEntry && resolvedCacheKey !== cacheKey;
+  const geocodeError = errorForKey?.key === cacheKey ? errorForKey.message : null;
+
+  // Call batchGeocode ONLY for missing places not already inline or cached
   useEffect(() => {
+    if (missingPlaces.length === 0 || clientCoordCache.has(cacheKey)) {
+      return;
+    }
+
     let isCancelled = false;
-
-    setSelectedDay(null);
-    setGeocodeError(null);
-
-    const cacheKey = `${trip._id}::${missingPlaces.join('|')}`;
-    const cached = _CLIENT_COORD_CACHE.get(cacheKey);
-
-    if (missingPlaces.length === 0) {
-      setCoordinatesMap(inlineCoords);
-      setDestinationCoords(trip.destinationCoords || null);
-      setIsLoadingCoords(false);
-      return;
-    }
-
-    if (cached) {
-      setCoordinatesMap({ ...inlineCoords, ...cached.results });
-      setDestinationCoords(trip.destinationCoords || cached.destinationCoords);
-      setIsLoadingCoords(false);
-      return;
-    }
-
-    // Populate any inline coords right away while only missing items resolve
-    setCoordinatesMap(inlineCoords);
-    setDestinationCoords(trip.destinationCoords || null);
-    setIsLoadingCoords(true);
 
     async function loadMissingCoordinates() {
       try {
-        let pending = _INFLIGHT_BATCH.get(cacheKey);
+        let pending = inflightGeocodeBatch.get(cacheKey);
         if (!pending) {
           pending = batchGeocode(missingPlaces, trip.destination, trip._id);
-          _INFLIGHT_BATCH.set(cacheKey, pending);
+          inflightGeocodeBatch.set(cacheKey, pending);
         }
         const resp = await pending;
-        _INFLIGHT_BATCH.delete(cacheKey);
+        inflightGeocodeBatch.delete(cacheKey);
 
         const resolvedResults = resp.results || {};
         const resolvedDest = resp.destination_coords || trip.destinationCoords || null;
-        _CLIENT_COORD_CACHE.set(cacheKey, {
+        clientCoordCache.set(cacheKey, {
           results: resolvedResults,
           destinationCoords: resolvedDest,
         });
 
         if (!isCancelled) {
-          setCoordinatesMap({ ...inlineCoords, ...resolvedResults });
+          setFetchedCoordsMap(resolvedResults);
           if (resolvedDest) {
-            setDestinationCoords(resolvedDest);
+            setFetchedDestCoords(resolvedDest);
           }
+          setResolvedCacheKey(cacheKey);
         }
       } catch (err: unknown) {
-        _INFLIGHT_BATCH.delete(cacheKey);
+        inflightGeocodeBatch.delete(cacheKey);
         if (!isCancelled) {
           const msg = err instanceof Error ? err.message : 'Failed to geocode places';
-          setGeocodeError(msg);
-        }
-      } finally {
-        if (!isCancelled) {
-          setIsLoadingCoords(false);
+          setErrorForKey({ key: cacheKey, message: msg });
+          setResolvedCacheKey(cacheKey);
         }
       }
     }
@@ -172,7 +155,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({ trip }) => {
     return () => {
       isCancelled = true;
     };
-  }, [trip._id, trip.destination, trip.destinationCoords, inlineCoords, missingPlaces]);
+  }, [cacheKey, missingPlaces, trip._id, trip.destination, trip.destinationCoords]);
 
   // Flatten places into structured mapped list with coordinates
   const mappedPlaces: MappedPlace[] = useMemo(() => {

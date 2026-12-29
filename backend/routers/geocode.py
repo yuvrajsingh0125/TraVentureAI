@@ -7,9 +7,10 @@ import time
 from typing import Dict, List, Optional
 import requests
 from bson import ObjectId
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from backend.auth import AuthContext, get_current_user, is_trip_owner
 from backend.schemas import GeocodeBatchRequest, GeocodeBatchResponse, GeocodeResult
-from databases import db
+from databases import geocode_cache_collection, trips_collection
 from providers.maps import GOOGLE_MAPS_API_KEY, search_places
 from providers.weather import geocode_location as weather_geocode
 
@@ -72,7 +73,7 @@ def _cache_get(cache_key: str) -> Optional[dict]:
             del _NEGATIVE_CACHE[cache_key]
 
     try:
-        doc = db["geocode_cache"].find_one({"key": cache_key}, {"_id": 0, "value": 1})
+        doc = geocode_cache_collection.find_one({"key": cache_key}, {"_id": 0, "value": 1})
         if doc and isinstance(doc.get("value"), dict):
             with _CACHE_LOCK:
                 _GEOCODE_CACHE[cache_key] = doc["value"]
@@ -88,7 +89,7 @@ def _cache_set(cache_key: str, value: dict) -> None:
         _NEGATIVE_CACHE.pop(cache_key, None)
         _GEOCODE_CACHE[cache_key] = value
     try:
-        db["geocode_cache"].update_one(
+        geocode_cache_collection.update_one(
             {"key": cache_key},
             {"$set": {"key": cache_key, "value": value}},
             upsert=True,
@@ -104,8 +105,8 @@ def _cache_miss(cache_key: str) -> None:
 
 def _place_tokens_match(clean_place: str, clean_dest: Optional[str], candidate_name: str) -> bool:
     """Reject fuzzy city-center fallbacks from Places Text Search when query tokens don't match candidate."""
-    dest_tokens = set(re.findall(r"[a-z0-9]{3,}", (clean_dest or "").lower()))
-    place_tokens = [t for t in re.findall(r"[a-z0-9]{3,}", clean_place.lower()) if t not in dest_tokens]
+    dest_tokens = set(re.findall(r"[^\W_]{3,}", (clean_dest or "").lower()))
+    place_tokens = [t for t in re.findall(r"[^\W_]{3,}", clean_place.lower()) if t not in dest_tokens]
     if not place_tokens:
         return True
     haystack = candidate_name.lower()
@@ -290,15 +291,18 @@ def _persist_trip_coordinates(
     trip_id: str,
     resolved_map: Dict[str, dict],
     dest_coords: Optional[dict],
+    auth: Optional[AuthContext] = None,
 ) -> None:
-    """Persist resolved item & destination coordinates onto the MongoDB trip document."""
+    """Persist resolved item & destination coordinates onto the owned MongoDB trip document."""
     if not trip_id or not ObjectId.is_valid(trip_id):
         return
     try:
         oid = ObjectId(trip_id)
-        doc = db["trips"].find_one({"_id": oid})
+        doc = trips_collection.find_one({"_id": oid})
         if not doc:
             return
+        if auth is not None and not is_trip_owner(doc, auth):
+            raise HTTPException(status_code=403, detail="Permission denied")
 
         trip_plan = doc.get("tripPlan") or []
         changed = False
@@ -319,7 +323,10 @@ def _persist_trip_coordinates(
             update_fields["destinationCoords"] = dest_coords
 
         if update_fields:
-            db["trips"].update_one({"_id": oid}, {"$set": update_fields})
+            write_filter = {"_id": oid, "user_id": auth.user_id} if auth else {"_id": oid}
+            trips_collection.update_one(write_filter, {"$set": update_fields})
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.warning(f"Failed persisting trip coordinates for {trip_id}: {exc}")
 
@@ -327,9 +334,11 @@ def _persist_trip_coordinates(
 @router.get("", response_model=GeocodeResult)
 def geocode_single(
     place: str = Query(..., description="Place name to geocode"),
-    destination: Optional[str] = Query(None, description="Optional destination city context")
+    destination: Optional[str] = Query(None, description="Optional destination city context"),
+    auth: AuthContext = Depends(get_current_user),
 ):
     """Geocode a single place name with optional destination context."""
+    _ = auth
     dest_coords = resolve_destination_coordinates(destination) if destination else None
     res = resolve_place_coordinates(place, destination, dest_coords=dest_coords)
     if res:
@@ -347,11 +356,20 @@ def geocode_single(
 
 
 @router.post("/batch", response_model=GeocodeBatchResponse)
-def geocode_batch(payload: GeocodeBatchRequest):
+def geocode_batch(payload: GeocodeBatchRequest, auth: AuthContext = Depends(get_current_user)):
     """
     Batch geocode multiple places within a destination concurrently.
     Persists newly resolved coordinates back to MongoDB when trip_id is supplied.
     """
+    if payload.trip_id is not None:
+        if not ObjectId.is_valid(payload.trip_id):
+            raise HTTPException(status_code=400, detail="Invalid trip_id format")
+        trip_doc = trips_collection.find_one({"_id": ObjectId(payload.trip_id)}, {"_id": 1, "user_id": 1})
+        if not trip_doc:
+            raise HTTPException(status_code=404, detail="Trip not found")
+        if not is_trip_owner(trip_doc, auth):
+            raise HTTPException(status_code=403, detail="Permission denied")
+
     dest_coords: Optional[dict] = None
     if payload.destination:
         dest_coords = resolve_destination_coordinates(payload.destination)
@@ -397,7 +415,7 @@ def geocode_batch(payload: GeocodeBatchRequest):
             persist_map[place] = coords
 
     if payload.trip_id and persist_map:
-        _persist_trip_coordinates(payload.trip_id, persist_map, dest_coords)
+        _persist_trip_coordinates(payload.trip_id, persist_map, dest_coords, auth=auth)
 
     dest_result = GeocodeResult(**dest_coords) if dest_coords else None
     return GeocodeBatchResponse(results=results, destination_coords=dest_result)

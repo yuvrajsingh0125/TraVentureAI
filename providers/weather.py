@@ -3,6 +3,7 @@ Weather provider integrating OpenWeatherMap (primary when configured) and Open-M
 (geocoding + extended multi-day fallback). Provides coordinate resolution,
 multi-day weather forecasting, and condition normalization.
 """
+import logging
 import os
 import time
 from collections import Counter, defaultdict
@@ -11,6 +12,8 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from config import OPENWEATHER_API_KEY
+
+logger = logging.getLogger(__name__)
 
 GEOCODING_API_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_API_URL = "https://api.open-meteo.com/v1/forecast"
@@ -90,19 +93,17 @@ def geocode_location(destination: str, timeout: float = 8.0) -> Dict[str, Any]:
             res = requests.get(GEOCODING_API_URL, params=params, timeout=req_timeout)
             if res.status_code == 200:
                 results = res.json().get("results")
+                # Fallback for composite queries like 'City, Country'
+                if not results and "," in clean_query:
+                    fallback_query = clean_query.split(",")[0].strip()
+                    if fallback_query:
+                        params["name"] = fallback_query
+                        res = requests.get(GEOCODING_API_URL, params=params, timeout=req_timeout)
+                        if res.status_code == 200:
+                            results = res.json().get("results")
+                break
             elif res.status_code != 200 and attempt == 1:
                 return {"error": f"Geocoding service error (HTTP {res.status_code})"}
-
-            # Fallback for composite queries like 'City, Country'
-            if not results and "," in clean_query:
-                fallback_query = clean_query.split(",")[0].strip()
-                params["name"] = fallback_query
-                res = requests.get(GEOCODING_API_URL, params=params, timeout=req_timeout)
-                if res.status_code == 200:
-                    results = res.json().get("results")
-
-            if results:
-                break
         except (requests.exceptions.Timeout, requests.exceptions.RequestException) as e:
             if attempt == 0:
                 time.sleep(1)
@@ -252,7 +253,8 @@ def _fetch_openweather(
             return None
 
         return {"current": current_norm, "daily": daily_norm}
-    except Exception:
+    except Exception as exc:
+        logger.warning(f"OpenWeatherMap request failed, falling back to Open-Meteo: {exc}")
         return None
 
 

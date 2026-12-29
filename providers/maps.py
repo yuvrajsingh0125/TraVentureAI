@@ -216,11 +216,11 @@ def compute_route(origin, destination, mode="DRIVE"):
         distance_meters = primary_route.get("distanceMeters", 0)
         duration_raw = primary_route.get("duration", "0s")
 
-        # Parse duration string like "1912s"
+        # Parse duration string like "1912s" or "1912.5s"
         duration_seconds = 0
         if isinstance(duration_raw, str) and duration_raw.endswith("s"):
             try:
-                duration_seconds = int(duration_raw[:-1])
+                duration_seconds = int(round(float(duration_raw[:-1])))
             except ValueError:
                 duration_seconds = 0
 

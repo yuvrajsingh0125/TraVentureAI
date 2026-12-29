@@ -79,17 +79,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   }, [messages, isLoading]);
 
   useEffect(() => {
-    let timer: number | undefined;
-    if (isLoading) {
-      setElapsedSeconds(0);
-      timer = window.setInterval(() => {
-        setElapsedSeconds((prev) => prev + 1);
-      }, 1000);
-    } else {
-      setElapsedSeconds(0);
-    }
+    if (!isLoading) return;
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
     return () => {
-      if (timer) clearInterval(timer);
+      clearInterval(timer);
     };
   }, [isLoading]);
 
@@ -98,6 +94,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     const trimmed = input.trim();
     if (!trimmed || isLoading) return;
     setInput('');
+    setElapsedSeconds(0);
     onSendMessage(trimmed);
   };
 
@@ -157,7 +154,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                   <button
                     key={idx}
                     type="button"
-                    onClick={() => onSendMessage(p.text)}
+                    onClick={() => {
+                      setElapsedSeconds(0);
+                      onSendMessage(p.text);
+                    }}
                     className="group text-left text-xs p-2.5 rounded-xl border border-stone-200 hover:border-amber-400 hover:bg-amber-50/50 text-stone-700 transition-all flex items-center gap-2.5 cursor-pointer shadow-2xs"
                   >
                     <div className="w-6 h-6 rounded-md bg-stone-100 group-hover:bg-amber-100 text-stone-600 group-hover:text-amber-800 flex items-center justify-center shrink-0">

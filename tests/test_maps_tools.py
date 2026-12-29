@@ -19,7 +19,10 @@ while cur and cur != os.path.dirname(cur):
         break
     cur = os.path.dirname(cur)
 
+from bson import ObjectId
 from fastapi.testclient import TestClient
+import config
+from backend.auth import create_access_token
 from backend.main import app
 from providers.maps import fetch_place_details
 from ai_agent import (
@@ -143,13 +146,17 @@ class TestCurrentLocationTool(unittest.TestCase):
             observed["last_user_content"] = messages_payload[-1]["content"]
             return {"role": "assistant", "text": "Mock nearby response"}
 
-        with patch("backend.routers.chat.agentic_task", side_effect=fake_agentic):
+        with patch.object(config, "JWT_SECRET", "traventure-unit-test-jwt-secret-32-bytes-min"), patch(
+            "backend.routers.chat.agentic_task", side_effect=fake_agentic
+        ):
+            token, _ = create_access_token(str(ObjectId()), "maps@example.com")
             res = client.post(
                 "/api/chat",
                 json={
                     "messages": [{"role": "user", "content": "Find cafes near me"}],
                     "user_location": {"lat": 26.912, "lng": 75.805, "accuracy": 18},
                 },
+                headers={"Authorization": f"Bearer {token}"},
             )
 
         self.assertEqual(res.status_code, 200)

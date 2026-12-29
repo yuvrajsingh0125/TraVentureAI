@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { 
   Calendar, 
   MapPin, 
@@ -43,6 +43,8 @@ interface ItineraryPanelProps {
   isLoadingDetail: boolean;
   isExpandedFull?: boolean;
   onToggleExpandFull?: () => void;
+  viewMode?: 'timeline' | 'map';
+  onViewModeChange?: (mode: 'timeline' | 'map') => void;
   onSelectTrip: (id: string) => Promise<void> | void;
   onRefresh: () => Promise<void>;
   onDeleteTrip: (tripId: string) => Promise<void> | void;
@@ -187,12 +189,19 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
   isLoadingDetail,
   isExpandedFull,
   onToggleExpandFull,
+  viewMode: controlledViewMode,
+  onViewModeChange,
   onSelectTrip,
   onRefresh,
   onDeleteTrip,
   onUpdateTripPlan,
 }) => {
-  const [viewMode, setViewMode] = useState<'timeline' | 'map'>('timeline');
+  const [internalViewMode, setInternalViewMode] = useState<'timeline' | 'map'>('timeline');
+  const viewMode = controlledViewMode ?? internalViewMode;
+  const setViewMode = (mode: 'timeline' | 'map') => {
+    setInternalViewMode(mode);
+    onViewModeChange?.(mode);
+  };
   const [expandedDays, setExpandedDays] = useState<Record<number, boolean>>({});
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
@@ -201,13 +210,6 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
   const [isSavingPlan, setIsSavingPlan] = useState<boolean>(false);
   const [planEditError, setPlanEditError] = useState<string | null>(null);
   const [diningDayFilter, setDiningDayFilter] = useState<number | null>(null);
-
-  useEffect(() => {
-    setEditingItem(null);
-    setPlanEditError(null);
-    setDiningDayFilter(null);
-    setViewMode('timeline');
-  }, [activeTripId]);
 
   const applyPlanChange = async (nextPlan: DayPlan[]): Promise<boolean> => {
     if (!activeTrip || !onUpdateTripPlan) return false;
@@ -468,7 +470,7 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
   return (
     <div className="flex flex-col h-full bg-stone-100/60 overflow-hidden">
       {/* Top Bar / Controls */}
-      <div className="px-6 py-3.5 bg-white border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
+      <div className="px-3 md:px-6 py-3 md:py-3.5 bg-white border-b border-stone-200 flex flex-wrap items-center justify-between gap-2 md:gap-3">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-800 flex items-center justify-center shadow-2xs">
             <Luggage className="w-4 h-4" />
@@ -605,14 +607,14 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-6 space-y-6 print-full-width">
+      <div className="flex-1 overflow-y-auto p-3 md:p-6 space-y-6 print-full-width">
         {isLoadingDetail ? (
           <div className="h-64 flex flex-col items-center justify-center text-stone-400 gap-2.5">
             <RefreshCw className="w-6 h-6 animate-spin text-amber-600" />
             <span className="text-xs font-semibold text-stone-600">Syncing itinerary from Atlas...</span>
           </div>
         ) : !activeTrip ? (
-          <div className="h-full min-h-[420px] flex flex-col items-center justify-center text-center p-8 bg-white border border-stone-200 rounded-2xl shadow-xs">
+          <div className="h-full min-h-[360px] md:min-h-[420px] flex flex-col items-center justify-center text-center p-6 md:p-8 bg-white border border-stone-200 rounded-2xl shadow-xs">
             <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200/70 flex items-center justify-center text-amber-700 mb-3.5 shadow-2xs">
               <Compass className="w-7 h-7" />
             </div>
@@ -622,16 +624,16 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
             </p>
           </div>
         ) : viewMode === 'map' ? (
-          <div className="h-full min-h-[540px]">
+          <div className="h-full min-h-[360px] md:min-h-[540px]">
             <Suspense
               fallback={
-                <div className="h-full min-h-[540px] flex flex-col items-center justify-center bg-white border border-stone-200/90 rounded-2xl text-stone-400 gap-2.5">
+                <div className="h-full min-h-[360px] md:min-h-[540px] flex flex-col items-center justify-center bg-white border border-stone-200/90 rounded-2xl text-stone-400 gap-2.5">
                   <RefreshCw className="w-6 h-6 animate-spin text-amber-600" />
                   <span className="text-xs font-semibold text-stone-600">Loading interactive map...</span>
                 </div>
               }
             >
-              <MapCanvas trip={activeTrip} />
+              <MapCanvas key={activeTrip._id} trip={activeTrip} />
             </Suspense>
           </div>
         ) : (
@@ -756,7 +758,8 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                 <div className="h-2 w-full rounded-full overflow-hidden bg-stone-100 flex">
                   {activeTrip.budgetBreakdown.categories.map((cat, idx) => {
                     const barColors = ['bg-amber-500', 'bg-stone-700', 'bg-teal-500', 'bg-indigo-500', 'bg-stone-400'];
-                    const pct = Math.max(4, Number(cat.percentage || 20));
+                    const parsedPct = parseFloat(String(cat.percentage ?? 20));
+                    const pct = Math.max(4, Number.isFinite(parsedPct) ? parsedPct : 20);
                     return (
                       <div
                         key={cat.category}

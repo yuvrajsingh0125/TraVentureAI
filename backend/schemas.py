@@ -2,6 +2,30 @@ from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
 
 
+class UserPublic(BaseModel):
+    id: str
+    email: str
+    name: Optional[str] = None
+
+
+class AuthRegisterRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+    password: str = Field(..., min_length=8, max_length=128)
+    name: Optional[str] = Field(None, max_length=100)
+
+
+class AuthLoginRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class AuthTokenResponse(BaseModel):
+    accessToken: str
+    tokenType: str = "bearer"
+    expiresIn: int
+    user: UserPublic
+
+
 class ChatMessage(BaseModel):
     role: str
     content: Optional[str] = None
@@ -40,6 +64,7 @@ class SessionModel(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     id: str = Field(..., description="Unique session ID string")
+    userId: Optional[str] = Field(None, description="Authenticated owner user ID")
     title: str = Field(default="New Trip Plan", description="Session title")
     messages: List[ChatMessage] = Field(default_factory=list, description="List of chat messages in this session")
     activeTripId: Optional[str] = Field(None, description="Optional active trip ID reference")
