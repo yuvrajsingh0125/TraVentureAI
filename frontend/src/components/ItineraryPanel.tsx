@@ -353,21 +353,21 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
             className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-stone-300 text-stone-700 focus:outline-hidden focus:ring-1 focus:ring-amber-600"
           />
         )}
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex items-center justify-end gap-2 pt-1">
           <button
             type="button"
             onClick={() => setEditingItem(null)}
             disabled={isSavingPlan}
-            className="px-2.5 py-1 rounded-lg bg-white border border-stone-300 text-stone-600 hover:bg-stone-100 font-semibold cursor-pointer"
+            className="px-3 py-1.5 sm:py-1 rounded-lg bg-white border border-stone-300 text-stone-600 hover:bg-stone-100 font-semibold cursor-pointer"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={isSavingPlan || !editingItem.place.trim()}
-            className="px-3 py-1 rounded-lg bg-stone-900 text-white hover:bg-stone-800 font-semibold inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+            className="px-3.5 py-1.5 sm:py-1 rounded-lg bg-stone-900 text-white hover:bg-stone-800 font-semibold inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
           >
-            <Check className="w-3 h-3" />
+            <Check className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
             <span>{isSavingPlan ? 'Saving...' : 'Save'}</span>
           </button>
         </div>
@@ -384,46 +384,46 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
   ) => {
     if (!onUpdateTripPlan) return null;
     return (
-      <div className="no-print flex items-center gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity shrink-0">
+      <div className="no-print flex items-center gap-1 md:gap-0.5 opacity-100 md:opacity-70 md:group-hover:opacity-100 transition-opacity shrink-0">
         <button
           type="button"
           onClick={() => handleMoveItem(dayNumber, kind, index, -1)}
           disabled={isSavingPlan || index === 0}
-          className="p-1 rounded hover:bg-stone-100 text-stone-500 hover:text-stone-900 disabled:opacity-25 cursor-pointer"
+          className="p-1.5 md:p-1 rounded-md bg-stone-50 md:bg-transparent border border-stone-200/80 md:border-transparent hover:bg-stone-100 text-stone-600 hover:text-stone-900 disabled:opacity-25 cursor-pointer"
           title="Move up"
           aria-label={`Move ${item.place} up`}
         >
-          <ArrowUp className="w-3 h-3" />
+          <ArrowUp className="w-3.5 h-3.5 md:w-3 md:h-3" />
         </button>
         <button
           type="button"
           onClick={() => handleMoveItem(dayNumber, kind, index, 1)}
           disabled={isSavingPlan || index === listLength - 1}
-          className="p-1 rounded hover:bg-stone-100 text-stone-500 hover:text-stone-900 disabled:opacity-25 cursor-pointer"
+          className="p-1.5 md:p-1 rounded-md bg-stone-50 md:bg-transparent border border-stone-200/80 md:border-transparent hover:bg-stone-100 text-stone-600 hover:text-stone-900 disabled:opacity-25 cursor-pointer"
           title="Move down"
           aria-label={`Move ${item.place} down`}
         >
-          <ArrowDown className="w-3 h-3" />
+          <ArrowDown className="w-3.5 h-3.5 md:w-3 md:h-3" />
         </button>
         <button
           type="button"
           onClick={() => startEditItem(dayNumber, kind, index, item)}
           disabled={isSavingPlan}
-          className="p-1 rounded hover:bg-amber-50 text-stone-500 hover:text-amber-700 cursor-pointer"
+          className="p-1.5 md:p-1 rounded-md bg-amber-50/70 md:bg-transparent border border-amber-200/80 md:border-transparent hover:bg-amber-50 text-amber-800 md:text-stone-500 hover:text-amber-700 cursor-pointer"
           title="Edit item"
           aria-label={`Edit ${item.place}`}
         >
-          <Pencil className="w-3 h-3" />
+          <Pencil className="w-3.5 h-3.5 md:w-3 md:h-3" />
         </button>
         <button
           type="button"
           onClick={() => handleRemoveItem(dayNumber, kind, index)}
           disabled={isSavingPlan}
-          className="p-1 rounded hover:bg-rose-50 text-stone-500 hover:text-rose-600 cursor-pointer"
+          className="p-1.5 md:p-1 rounded-md bg-rose-50/70 md:bg-transparent border border-rose-200/80 md:border-transparent hover:bg-rose-50 text-rose-600 md:text-stone-500 hover:text-rose-600 cursor-pointer"
           title="Remove item"
           aria-label={`Remove ${item.place}`}
         >
-          <Trash2 className="w-3 h-3" />
+          <Trash2 className="w-3.5 h-3.5 md:w-3 md:h-3" />
         </button>
       </div>
     );
@@ -485,9 +485,9 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto min-w-0">
           {activeTrip && (
-            <div className="flex items-center bg-stone-100 p-0.5 rounded-lg border border-stone-200">
+            <div className="flex items-center bg-stone-100 p-0.5 rounded-lg border border-stone-200 shrink-0">
               <button
                 type="button"
                 onClick={() => setViewMode('timeline')}
@@ -518,14 +518,14 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
           )}
 
           {trips.length > 0 && (
-            <div className="relative">
+            <div className="relative flex-1 min-w-0 sm:flex-initial sm:max-w-[230px]">
               <select
                 value={activeTripId || ''}
                 onChange={(e) => {
                   if (e.target.value) onSelectTrip(e.target.value);
                 }}
                 disabled={isLoadingTrips || isLoadingDetail}
-                className="text-xs font-semibold bg-stone-50 border border-stone-300 rounded-lg pl-3 pr-8 py-1.5 text-stone-800 hover:border-stone-400 focus:outline-hidden focus:ring-1 focus:ring-stone-900 appearance-none cursor-pointer transition-colors"
+                className="w-full truncate text-xs font-semibold bg-stone-50 border border-stone-300 rounded-lg pl-2.5 sm:pl-3 pr-7 sm:pr-8 py-1.5 text-stone-800 hover:border-stone-400 focus:outline-hidden focus:ring-1 focus:ring-stone-900 appearance-none cursor-pointer transition-colors"
               >
                 {!activeTripId && (
                   <option value="" disabled>
@@ -566,8 +566,8 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
           )}
 
           {isOffline && activeTrip && (
-            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold">
-              Offline Snapshot (Read-Only)
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold shrink-0">
+              Offline • Read-Only
             </span>
           )}
 
@@ -904,12 +904,12 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">
                     Day-by-Day Schedule ({activeTrip.tripPlan?.length || 0} Days)
                   </h3>
-                  <span className="w-1 h-1 rounded-full bg-stone-400" />
+                  <span className="hidden sm:inline w-1 h-1 rounded-full bg-stone-400" />
                   <span className="text-[11px] text-stone-400">
                     {isSavingPlan ? 'Saving to Atlas...' : 'Atlas Real-Time Sync'}
                   </span>
@@ -919,7 +919,7 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                   <button
                     type="button"
                     onClick={toggleAllDays}
-                    className="no-print text-[11px] font-semibold text-amber-700 hover:text-amber-800 transition-colors cursor-pointer"
+                    className="no-print text-[11px] font-semibold text-amber-700 hover:text-amber-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     Toggle All Days
                   </button>
@@ -1001,7 +1001,7 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                                     type="button"
                                     onClick={() => startAddItem(day.dayNumber, 'activity')}
                                     disabled={isSavingPlan}
-                                    className="no-print inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 hover:text-amber-800 cursor-pointer disabled:opacity-40"
+                                    className="no-print inline-flex items-center gap-1 px-2.5 py-1 md:px-1.5 md:py-0.5 rounded-lg bg-amber-50/80 md:bg-transparent border border-amber-200/80 md:border-transparent text-[11px] font-semibold text-amber-800 hover:text-amber-900 cursor-pointer disabled:opacity-40 shrink-0"
                                   >
                                     <Plus className="w-3 h-3" />
                                     <span>Add Activity</span>
@@ -1021,28 +1021,32 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                                   return (
                                     <div
                                       key={idx}
-                                      className="group p-3 rounded-xl bg-white border border-stone-200/90 flex flex-col gap-1 text-xs shadow-2xs"
+                                      className="group p-3 rounded-xl bg-white border border-stone-200/90 flex flex-col gap-1.5 text-xs shadow-2xs"
                                     >
-                                      <div className="flex items-center justify-between gap-2">
-                                        <span className="font-bold text-stone-900">{act.place}</span>
-                                        <div className="flex items-center gap-1.5 shrink-0">
-                                          {act.time && (
-                                            <span className="px-2 py-0.5 rounded-md bg-stone-100 border border-stone-200/80 text-stone-700 font-semibold text-[10px]">
-                                              {act.time}
-                                            </span>
-                                          )}
-                                          {act.type && (
-                                            <span className={`px-2 py-0.5 rounded-md ${badge.bg} ${badge.text} border ${badge.border} font-semibold text-[10px]`}>
-                                              {act.type}
-                                            </span>
-                                          )}
-                                          {renderItemActions(day.dayNumber, 'activity', idx, activities.length, act)}
-                                        </div>
+                                      <div className="font-bold text-stone-900 leading-snug break-words">
+                                        {act.place}
                                       </div>
                                       {act.reason && (
-                                        <p className="text-stone-500 text-[11px] leading-relaxed mt-0.5">
+                                        <p className="text-stone-500 text-[11px] leading-relaxed">
                                           {act.reason}
                                         </p>
+                                      )}
+                                      {(act.time || act.type || onUpdateTripPlan) && (
+                                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                            {act.time && (
+                                              <span className="px-2 py-0.5 rounded-md bg-stone-100 border border-stone-200/80 text-stone-700 font-semibold text-[10px]">
+                                                {act.time}
+                                              </span>
+                                            )}
+                                            {act.type && (
+                                              <span className={`px-2 py-0.5 rounded-md ${badge.bg} ${badge.text} border ${badge.border} font-semibold text-[10px]`}>
+                                                {act.type}
+                                              </span>
+                                            )}
+                                          </div>
+                                          {renderItemActions(day.dayNumber, 'activity', idx, activities.length, act)}
+                                        </div>
                                       )}
                                     </div>
                                   );
@@ -1065,7 +1069,7 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                                     type="button"
                                     onClick={() => startAddItem(day.dayNumber, 'stop')}
                                     disabled={isSavingPlan}
-                                    className="no-print inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer disabled:opacity-40"
+                                    className="no-print inline-flex items-center gap-1 px-2.5 py-1 md:px-1.5 md:py-0.5 rounded-lg bg-emerald-50/80 md:bg-transparent border border-emerald-200/80 md:border-transparent text-[11px] font-semibold text-emerald-800 hover:text-emerald-900 cursor-pointer disabled:opacity-40 shrink-0"
                                   >
                                     <Plus className="w-3 h-3" />
                                     <span>Add Stop</span>
@@ -1088,22 +1092,30 @@ export const ItineraryPanel: React.FC<ItineraryPanelProps> = ({
                                   return (
                                     <div
                                       key={idx}
-                                      className="group p-2.5 rounded-xl bg-white border border-emerald-100/90 flex items-center justify-between gap-2 text-xs shadow-2xs"
+                                      className="group p-2.5 rounded-xl bg-white border border-emerald-100/90 flex flex-col gap-1.5 text-xs shadow-2xs"
                                     >
-                                      <div className="min-w-0 pr-1">
-                                        <div className="font-semibold text-stone-800 truncate">{stop.place}</div>
+                                      <div className="flex items-start justify-between gap-2">
+                                        <div className="font-semibold text-stone-800 leading-snug break-words min-w-0">
+                                          {stop.place}
+                                        </div>
                                         {stop.type && (
-                                          <span className="text-[10px] text-emerald-700 font-medium">{stop.type}</span>
-                                        )}
-                                      </div>
-                                      <div className="flex items-center gap-1 shrink-0">
-                                        {stop.time && (
-                                          <span className="text-[10px] font-semibold text-stone-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200/60 shrink-0">
-                                            {stop.time}
+                                          <span className="text-[10px] text-emerald-700 font-semibold bg-emerald-50/80 px-1.5 py-0.5 rounded border border-emerald-200/60 shrink-0">
+                                            {stop.type}
                                           </span>
                                         )}
-                                        {renderItemActions(day.dayNumber, 'stop', idx, stops.length, stop)}
                                       </div>
+                                      {(stop.time || onUpdateTripPlan) && (
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                            {stop.time && (
+                                              <span className="text-[10px] font-semibold text-stone-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200/60">
+                                                {stop.time}
+                                              </span>
+                                            )}
+                                          </div>
+                                          {renderItemActions(day.dayNumber, 'stop', idx, stops.length, stop)}
+                                        </div>
+                                      )}
                                     </div>
                                   );
                                 })}
